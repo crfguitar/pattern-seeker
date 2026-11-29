@@ -19,9 +19,9 @@ from seeker import ballad, eq, fxmenu, kits, link, mixplan, pianoroll, playlist,
 from seeker.generator import (CYCLE, KEYS, Seeker, add_passing, bass_pitches, chord_name, in_register,
                               chord_notes, pad_notes)
 from seeker.library import GENRES
+from seeker.mapping import build_tracks, detect_role, fit_rack, map_rack
 
 CFILTER = eq.PLUGIN     # the user's EQ, on every insert
-from seeker.mapping import build_tracks, detect_role, fit_rack, map_rack
 
 APPLY_TIMEOUT = 10.0    # a 64-bar pattern takes FL about 3 s to write
 LOAD_TIMEOUT = 40.0     # a big VST can take a while to open
@@ -734,9 +734,13 @@ class Engine:
                                                     lambda i: self._slots(i)[0])
                 self._fx_loader.screen = screen
                 self._fx_loader.editors = screen.editors()
-                got = action(self._fx_loader)
-                time.sleep(0.3)         # a plugin's window opens a moment after it loads
-                closed = screen.close_new(self._fx_loader.editors) > 0
+                was = screen.enlarge()      # a mixer too small to show its slots
+                try:
+                    got = action(self._fx_loader)
+                    time.sleep(0.3)     # a plugin's window opens a moment after it loads
+                    closed = screen.close_new(self._fx_loader.editors) > 0
+                finally:
+                    screen.restore(was)
         except fxmenu.MenuError as e:
             raise SeekerError(str(e))
         finally:

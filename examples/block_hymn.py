@@ -135,7 +135,7 @@ def rhodes(s, rng, v, bars=None, start=0, push=False):
 def organ(s, v, bars=None, start=0):
     for i in range(start, bars or s.bars):
         for k, p in enumerate(ORGAN[s.chord(i)]):
-            s.add("Organ", p, i * 4, 3.95, v - 4 - k)
+            s.add("Organ", p, i * 4, 3.95, v - 12 - k)      # 8 under the first take: it stuck out
 
 
 def guitar(s, rng, v, bars=None, start=0, every=1):

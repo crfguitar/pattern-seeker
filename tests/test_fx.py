@@ -298,6 +298,12 @@ class FakeMixer:
     def close_new(self, before):
         return 1
 
+    def enlarge(self):
+        return None
+
+    def restore(self, was):
+        pass
+
 
 class FxTest(SoundsFixture):
     def setUp(self):
