@@ -22,7 +22,7 @@ Packet layout (mirrored in seeker/wire.py):
 FL rules that matter here: no threads, and nothing may raise out of a callback.
 """
 
-SCRIPT_VERSION = 19
+SCRIPT_VERSION = 20
 
 _ok = False
 _err = ""
@@ -622,6 +622,37 @@ def _mixer(req):
     return res
 
 
+def _meter(req):
+    """Peak level of mixer inserts right now, and the transport to make them move.
+
+    play: True starts the song at `bar` (1-based), False stops it.
+    inserts: [n, ...] -> peaks [[n, left, right], ...], FL's linear peak (1.0 = 0 dBFS)."""
+    warnings, res = [], {"ok": True}
+    if req.get("play") is not None:
+        try:
+            if req["play"]:
+                if req.get("bar"):
+                    ppb = int(general.getRecPPB())
+                    transport.setSongPos((int(req["bar"]) - 1) * ppb, midi.SONGLENGTH_ABSTICKS)
+                if not transport.isPlaying():
+                    transport.start()
+            elif transport.isPlaying():
+                transport.stop()
+        except Exception as e:
+            warnings.append("transport: %s" % e)
+    out = []
+    for n in req.get("inserts") or []:
+        try:
+            out.append([int(n), round(float(mixer.getTrackPeaks(int(n), 0)), 5),
+                        round(float(mixer.getTrackPeaks(int(n), 1)), 5)])
+        except Exception as e:
+            warnings.append("peaks %s: %s" % (n, e))
+    res["peaks"] = out
+    res["playing"] = bool(transport.isPlaying())
+    res["warnings"] = warnings
+    return res
+
+
 def _plugin(req):
     """What can be tweaked on a channel's plugin; `set` and `presetStep` tweak it.
 
@@ -772,6 +803,8 @@ def _handle(req):
             res = _song(req)
         elif cmd == "mixer":
             res = _mixer(req)
+        elif cmd == "meter":    # levels while the song plays (FL has no offline render)
+            res = _meter(req)
         elif cmd == "api":      # which calls this FL offers (names only)
             import plugins
             res = {"ok": True, "api": {m.__name__: sorted(n for n in dir(m) if not n.startswith("_"))

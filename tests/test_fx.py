@@ -16,7 +16,8 @@ from seeker.engine import SeekerError  # noqa: E402
 from test_engine import SoundsFixture, fake_cfilter  # noqa: E402
 
 ROWS = ([("item", n) for n in fxmenu.FIXED]
-        + [("item", n) for n in ("ATTRACTOR", "CF-2A", "CF-76", "CFilteR-01", "Fruity Delay 3")]
+        + [("item", n) for n in ("ATTRACTOR", "CF-2A", "CF-76", "CFilteR-01", "Fruity Delay 3",
+                                        "Fullerton Bus Compressor")]
         + [("header", "Delay reverb")]
         + [("item", n) for n in ("Fruity Delay 3", "Fruity Reeverb 2", "LuxeVerb")]
         + [("header", "Distortion")]
@@ -83,7 +84,7 @@ class MenuTest(unittest.TestCase):
         for scale, lit in ((1.0, None), (1.25, 9), (1.5, 2)):
             menu = Menu(ROWS, lit=lit, scale=scale)
             parsed = self.parsed(menu, scale)
-            self.assertEqual([len(c) for _, _, c in parsed], [7, 7, 5])
+            self.assertEqual([len(c) for _, _, c in parsed], [7, 7, 6])
             for name in ("CF-76", "Fruity Reeverb 2", "Maximus", "Fruity Fast Dist"):
                 x, y = fxmenu.locate(parsed, ROWS, name)
                 self.assertEqual(ROWS[menu.row_at(x, y)], ("item", name), (scale, name))
@@ -123,6 +124,9 @@ class MenuTest(unittest.TestCase):
         self.assertIsNone(fxmenu.slot_of("Mix level: 100%"))
 
 
+OPTIONS_MENU = ([("header", "Options")] + [("item", "Option %d" % i) for i in range(4)]
+                + [("header", "Layout"), ("item", "Dock to"), ("item", "Move left"),
+                   ("item", "Move right"), ("item", "Delete"), ("item", "Insert one")])
 SLOT_MENU = [("item", "Replace"), ("item", "Delete..."), ("item", "Patcherize"),
              ("item", "Patcherize all"), ("header", "Presets"), ("item", "Presets")]
 LATENCY = {"Fruity Limiter", "Fruity Fast Dist"}     # show their latency as the hint
@@ -144,6 +148,11 @@ def fake_params(name):
                                    "Early reflection level", "Wet level")]
     if name == "Fruity Fast Dist":
         return [[n, 0.5] for n in ("Pre amp", "Threshold", "Mix level")]
+    if name == "Fullerton Bus Compressor":
+        return [[n, 0.5] for n in ("Threshold", "Makeup", "Ratio", "Attack", "Release",
+                                   "Bypass", "Sidechain HPF", "Mix")]
+    if name == "Fruity Soft Clipper":
+        return [["Threshold", 0.78], ["Post gain", 0.8]]
     if name == "Fruity Delay 3":
         return [[n, 0.5] for n in ("Tempo sync", "Time", "Feedback level", "Feedback cutoff",
                                    "Output dry", "Output wet")]
@@ -169,6 +178,8 @@ class FakeMixer:
         self.fl, self.rows = rack, rows
         self.drawn = Menu(rows)
         self.slot_drawn = Menu(SLOT_MENU, per_column=10)
+        self.options_drawn = Menu(OPTIONS_MENU, per_column=20)
+        self.options_clicked = []       # rows of the options menu clicked
         self.open = {}          # "plugins" / "slot": (box, slot number, purpose)
         self.confirm = None     # slot about to be deleted
         self.editor = None      # slot whose window is open
@@ -201,6 +212,9 @@ class FakeMixer:
 
     def move(self, x, y):
         self.at = (x, y)
+        if abs(x - (self.RECT[0] + 16)) <= 4 and abs(y - (self.RECT[1] + 15)) <= 4:
+            self.fl.hint = "Mixer options"
+            return
         if self.editor is not None:
             l, t = self.EDITOR[:2]
             if abs(x - (l + 377)) <= 10 and abs(y - (t + 310)) <= 8:
@@ -224,6 +238,15 @@ class FakeMixer:
 
     def click(self, x, y):
         self.clicks += 1
+        if "options" in self.open:
+            box = self.open.pop("options")[0]
+            i = self.options_drawn.row_at(x - box[0], y - box[1])
+            if i is not None:
+                self.options_clicked.append(OPTIONS_MENU[i][1])
+            return
+        if abs(x - (self.RECT[0] + 16)) <= 4 and abs(y - (self.RECT[1] + 15)) <= 4:
+            self.open["options"] = (self._box(self.options_drawn, 20, 110), None, "options")
+            return
         if "plugins" in self.open:
             box, n, purpose = self.open.pop("plugins")
             self.open.pop("slot", None)
@@ -256,7 +279,7 @@ class FakeMixer:
             self.editor = n
 
     def menu(self, wait=0.8):
-        for key in ("slot", "plugins"):
+        for key in ("options", "slot", "plugins"):
             if key in self.open:
                 return self.open[key][0]
         return None
@@ -265,7 +288,8 @@ class FakeMixer:
         return [v[0] for v in self.open.values()]
 
     def grab(self, box):
-        for key, menu in (("slot", self.slot_drawn), ("plugins", self.drawn)):
+        for key, menu in (("options", self.options_drawn), ("slot", self.slot_drawn),
+                          ("plugins", self.drawn)):
             if key in self.open and self.open[key][0] == tuple(box):
                 return menu.width, menu.height, menu.px
         raise AssertionError("grabbed a box with no menu in it")
@@ -315,8 +339,11 @@ class FxTest(SoundsFixture):
         fxmenu.expected = lambda folder=None: ROWS
         fxmenu.plugins = lambda folder=None: [n for k, n in ROWS[2:] if k == "item"]
         self.rack.fx[(4, 0)] = {"name": "CFilteR-01", "params": [["Band 1 Used", 0.0]]}
+        self.measure = (engine_mod.Engine.MEASURE_SECONDS, engine_mod.Engine.MEASURE_SKIP)
+        engine_mod.Engine.MEASURE_SECONDS, engine_mod.Engine.MEASURE_SKIP = 0.05, 0.0
 
     def tearDown(self):
+        engine_mod.Engine.MEASURE_SECONDS, engine_mod.Engine.MEASURE_SKIP = self.measure
         fxmenu.MixerScreen, fxmenu.expected, fxmenu.plugins = self.saved_fx
         super().tearDown()
 
@@ -461,8 +488,49 @@ class FxTest(SoundsFixture):
         self.assertEqual(eq_for_channel("Violins", "strings")[0]["freq"], 180)
         self.assertEqual(eq_for_channel("Cellos", "strings")[0]["freq"], 60)
         self.assertEqual(eq_for_channel("Strings", "strings")[0]["freq"], 60)
+        self.rack.names.append("Bass Guitar")             # a real bass: no ducking
         out = self.engine.mix("soul", dry_run=True)     # the band plan has no sidechain
-        self.assertIn("808 ducks under Kick (light)", out["plan"]["sidechain"])
+        self.assertEqual(out["plan"]["sidechain"], ["808 ducks under Kick (light)"])
+
+
+    def test_insert_track_clicks_insert_one_and_nothing_else(self):
+        loader = fxmenu.Loader(self.mixer, self.engine._song, lambda i: {})
+        fxmenu.insert_track(loader)
+        self.assertEqual(self.mixer.options_clicked, ["Insert one"])
+        # a menu whose last group isn't Dock to .. Insert one is never clicked
+        global OPTIONS_MENU
+        self.mixer.options_drawn = Menu(OPTIONS_MENU[:-1], per_column=20)
+        with self.assertRaises(fxmenu.MenuError):
+            fxmenu.insert_track(loader)
+        self.assertEqual(self.mixer.options_clicked, ["Insert one"])
+        self.assertEqual(self.mixer.open, {})
+
+    def test_drum_bus_routes_the_kit_and_learns_its_level(self):
+        self.rack.fx.clear()
+        self.rack.levels = {5: 10 ** (-9 / 20.0), 6: 10 ** (-12 / 20.0)}   # keys, pad
+        out = self.engine.drum_bus(bar=5)
+        bus = out["bus"]
+        self.assertEqual(self.rack.insert_names[bus], "Drums")
+        drums = {d["channel"]: d["insert"] for d in out["drums"]}
+        self.assertEqual(set(drums), {"Kick", "Clap", "Closed hat", "Snare"})   # no 808
+        for name, ins in drums.items():
+            self.assertEqual(self.rack.sends[(ins, bus)], 0.8, name)
+            self.assertIsNone(self.rack.sends[(ins, 0)], name)        # off the master
+        chain = [fx["name"] for (i, s), fx in sorted(self.rack.fx.items()) if i == bus]
+        self.assertEqual(chain, ["CFilteR-01", "Fullerton Bus Compressor",
+                                 "Fruity Soft Clipper", "Fruity Limiter"])
+        self.assertAlmostEqual(out["glue"][-1]["reduction"], 3.0, delta=0.75)
+        self.assertEqual(out["before"]["average"], -11.0)
+        # the drums end up `lift` (1 dB) over the band's loudest part, the keys at -9
+        self.assertAlmostEqual(out["after"]["average"], -8.0, delta=0.75)
+        self.assertEqual(out["bandLoudest"], -9.0)
+
+    def test_mix_builds_a_drum_bus_unless_told_not_to(self):
+        plan = self.engine.mix("trap", dry_run=True)["plan"]
+        self.assertEqual(set(plan["drumBus"]), {"Kick", "Clap", "Closed hat", "Snare"})
+        self.assertEqual(self.engine.mix("trap", dry_run=True, drum_bus=False)["plan"]["drumBus"],
+                         [])
+        self.assertEqual(self.engine.mix("classical", dry_run=True)["plan"]["drumBus"], [])
 
 
 if __name__ == "__main__":

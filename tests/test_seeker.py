@@ -305,6 +305,9 @@ class Mapping(unittest.TestCase):
 class FakeRack:
     """Stand-in for FL's channels/patterns modules."""
 
+    def peak(self, insert):
+        return model_peak(self, insert)
+
     def __init__(self, names):
         self.names = names
         self.grid = {}      # (pattern, channel, step) -> velocity
@@ -331,8 +334,36 @@ class FakeRack:
         self.insert_colors = {}
         self.mixer_selected = 0
         self.fx = {}            # (insert, slot) -> {"name", "params": [[name, value]]}
+        self.levels = {}        # insert -> what its meter shows while playing (linear)
+        self.song_pos = 0
         self.sends = {}         # (from insert, to insert) -> level; every insert also
         #                         feeds the master unless (n, 0) is set to None
+
+
+def _fx_value(fx, name, default):
+    return next((v for n, v in fx["params"] if n == name), default)
+
+
+def model_peak(rack, insert):
+    """A toy meter: what FL's peak meter shows on an insert while the song plays.
+    A drum bus sits at -11 dB; its Fullerton Bus Compressor takes off more as the
+    threshold goes down, and Fruity Limiter's gain pushes it up, half of which the
+    ceiling eats. Other inserts read rack.levels."""
+    import math
+    if not rack.playing:
+        return 0.0
+    chain = [fx for (i, s), fx in sorted(rack.fx.items()) if i == insert]
+    comp = next((fx for fx in chain if fx["name"] == "Fullerton Bus Compressor"), None)
+    if comp is None:
+        return rack.levels.get(insert, 0.0)
+    level = -11.0
+    if _fx_value(comp, "Bypass", 0.0) < 0.5:
+        thresh = (_fx_value(comp, "Threshold", 0.5) * 40 - 20) - 22
+        level -= max(0.0, (level + 8 - thresh) * 0.15)
+    limiter = next((fx for fx in chain if fx["name"] == "Fruity Limiter"), None)
+    if limiter:
+        level += max(0.0, (_fx_value(limiter, "Gain", 0.5) - 0.5) * 36.2) * 0.5
+    return 10 ** (level / 20.0)
 
 
 class Event:
@@ -470,7 +501,7 @@ def load_script(rack):
         setTrackNumber=lambda t: setattr(rack, "mixer_selected", t),
         setRouteTo=route_to, setRouteToLevel=route_level,
         getRouteSendActive=route_on, getRouteToLevel=lambda a, b: rack.sends.get((a, b), 0.8),
-        afterRoutingChanged=lambda: None)
+        afterRoutingChanged=lambda: None, getTrackPeaks=lambda i, mode: rack.peak(i))
     mod("general", safeToEdit=lambda: True, saveUndo=lambda *a: None,
         getRecPPQ=lambda: 96, getRecPPB=lambda: 384,
         undoUp=lambda: rack.clips and rack.clips.pop(),
@@ -479,8 +510,9 @@ def load_script(rack):
         REC_UpdateControl=2, UF_PR=2, widPlaylist=2, SONGLENGTH_ABSTICKS=2)
     mod("transport", isPlaying=lambda: rack.playing, getLoopMode=lambda: int(rack.song_mode),
         setLoopMode=lambda: setattr(rack, "song_mode", not rack.song_mode),
-        getSongLength=song_length,
-        start=lambda: setattr(rack, "playing", True))
+        getSongLength=song_length, setSongPos=lambda pos, mode=-1: setattr(rack, "song_pos", pos),
+        start=lambda: setattr(rack, "playing", True),
+        stop=lambda: setattr(rack, "playing", False))
     mod("device", isAssigned=lambda: True, midiOutSysex=rack.sent.append)
     def show(w):
         rack.ui.append(("show", w))

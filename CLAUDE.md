@@ -169,6 +169,14 @@ plainly. Effects already on an insert are reused, never removed. `dry_run=true`
 shows the plan. Tell the user FL comes to the front for a minute or two, then
 report what was added and any `problems`; ask them to listen.
 
+"The drums are too low", "make the kit hit harder", "glue the drums" ->
+`drum_bus` (`mix` already builds one for every genre with drums). It routes the
+kit into a bus, plays the song and sets the bus compressor and makeup from FL's
+meters, so warn the user that FL plays out loud for about 40 s. Raising drum
+faders doesn't fix a clean, uncompressed kit (the user's own Shoebill kit was
+recorded that way): its peaks are already high, its body is what's low. Report
+`limiting`; over 6 dB, offer a smaller `lift`.
+
 Single changes: "add reverb", "saturate the 808" -> `effects` lists what can be
 loaded (FL's Plugin database), `add_effect` loads one into a channel's insert
 (or `insert=` a bus, `channel="master"`), `fx_params` / `set_fx` dial it in,
