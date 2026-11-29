@@ -978,7 +978,11 @@ class Engine:
             if members:
                 sends.append((bus, plugin, params, members))
         chains = []
-        for (target, source, depth) in plan["sidechain"]:
+        rules = list(plan["sidechain"])
+        if not any(t == "bass" for t, _, _ in rules) and any(
+                c["kind"] == "bass" and "808" in c["name"] for c in chans):
+            rules.append(("bass", "kick", "light"))     # an 808 always breathes with the kick
+        for (target, source, depth) in rules:
             src = next((c for c in chans if c["kind"] == source), None)
             for c in chans:
                 if src and c["kind"] == target and c is not src:
@@ -1019,7 +1023,7 @@ class Engine:
             done = step("EQ", lambda: self.mix_eq(key))
             out["problems"] += (done or {}).get("problems", [])
             for c in chans:         # the parts no beat role covers: by kind
-                bands = mixplan.KIND_EQ.get(c["kind"])
+                bands = mixplan.eq_for_channel(c["name"], c["kind"])
                 if bands and c["index"] not in roles:
                     step("EQ on %s" % c["name"], lambda c=c, b=bands: self.eq(c["index"], b))
         if fx:

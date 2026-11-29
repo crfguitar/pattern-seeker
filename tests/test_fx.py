@@ -456,6 +456,14 @@ class FxTest(SoundsFixture):
             self.assertEqual(kind_of(name), kind, name)
         self.assertEqual(kind_of("default", "chords"), "keys")      # FL named it after a preset
 
+    def test_section_cuts_and_808_ducking_in_any_family(self):
+        from seeker.mixplan import eq_for_channel
+        self.assertEqual(eq_for_channel("Violins", "strings")[0]["freq"], 180)
+        self.assertEqual(eq_for_channel("Cellos", "strings")[0]["freq"], 60)
+        self.assertEqual(eq_for_channel("Strings", "strings")[0]["freq"], 60)
+        out = self.engine.mix("soul", dry_run=True)     # the band plan has no sidechain
+        self.assertIn("808 ducks under Kick (light)", out["plan"]["sidechain"])
+
 
 if __name__ == "__main__":
     unittest.main()
