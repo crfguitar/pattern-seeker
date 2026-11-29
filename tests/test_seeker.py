@@ -331,6 +331,8 @@ class FakeRack:
         self.insert_colors = {}
         self.mixer_selected = 0
         self.fx = {}            # (insert, slot) -> {"name", "params": [[name, value]]}
+        self.sends = {}         # (from insert, to insert) -> level; every insert also
+        #                         feeds the master unless (n, 0) is set to None
 
 
 class Event:
@@ -406,6 +408,23 @@ def load_script(rack):
             return fx["text"](i)
         return "%d%%" % round(fx["params"][i][1] * 100)
 
+    def route_on(a, b):
+        if b == 0 and a > 0:
+            return rack.sends.get((a, 0), 0.8) is not None
+        return rack.sends.get((a, b)) is not None
+
+    def route_to(a, b, on, *update):
+        if on:
+            rack.sends.setdefault((a, b), 0.8)
+            if rack.sends[(a, b)] is None:
+                rack.sends[(a, b)] = 0.8
+        else:
+            rack.sends[(a, b)] = None
+
+    def route_level(a, b, level):
+        if route_on(a, b):          # FL ignores a level on a route that isn't there
+            rack.sends[(a, b)] = level
+
     mod("plugins",
         isValid=lambda ch, slot=None: (ch in rack.plugins if slot is None
                                        else (ch, slot) in rack.fx),
@@ -448,7 +467,10 @@ def load_script(rack):
         setTrackName=rack.insert_names.__setitem__,
         setTrackColor=rack.insert_colors.__setitem__,
         trackNumber=lambda: rack.mixer_selected,
-        setTrackNumber=lambda t: setattr(rack, "mixer_selected", t))
+        setTrackNumber=lambda t: setattr(rack, "mixer_selected", t),
+        setRouteTo=route_to, setRouteToLevel=route_level,
+        getRouteSendActive=route_on, getRouteToLevel=lambda a, b: rack.sends.get((a, b), 0.8),
+        afterRoutingChanged=lambda: None)
     mod("general", safeToEdit=lambda: True, saveUndo=lambda *a: None,
         getRecPPQ=lambda: 96, getRecPPB=lambda: 384,
         undoUp=lambda: rack.clips and rack.clips.pop(),

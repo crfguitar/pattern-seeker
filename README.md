@@ -108,6 +108,15 @@ freezes while FL writes the pattern.
 | `route_channels` | Give every channel its own named, coloured mixer insert instead of the master |
 | `eq`             | One channel's EQ on CFilteR-01 in its insert, in Hz / dB / Q, read back from the plugin |
 | `mix_eq`         | The genre's starting EQ on every part's insert |
+| `effects`        | The effects `add_effect` can load (FL's Plugin database) |
+| `add_effect`     | Load an effect into a channel's insert, a bus or the master |
+| `fx_params`      | An effect's parameters, with the values the plugin shows |
+| `set_fx`         | Set an effect's parameters (0-1), read back as the plugin shows them |
+| `send`           | Send channels to a named FX bus (shared reverb / delay), keeping the master route |
+| `replace_effect` | Swap an effect for another in the same slot |
+| `remove_effect`  | Delete an effect from an insert |
+| `sidechain`      | Duck one channel under another (the 808 under the kick) with Fruity Limiter |
+| `mix`            | The whole mix for a genre: CFilteR-01 everywhere, EQ, insert effects, buses, sidechains, master |
 
 ### Genre kits
 
@@ -257,9 +266,14 @@ Limits:
   works for plugins that show the preset's name in FL's hint bar after a step
   (FLEX does). For the others (FL Keys), step with `preset=1`, or add a new
   channel from the preset's file.
-- An effect can't be loaded into a mixer insert from here (FL always opens it
-  on the master). Channels are routed to their own inserts (`route_channels`),
-  and CFilteR-01 is set (`eq`, `mix_eq`) where a template already has it.
+- FL's script API can't load an effect into a mixer insert, so `add_effect`
+  clicks it in: it finds the slot from FL's hint bar, reads the plugin menu's
+  rows off the screen, checks them against the Plugin database folder the menu
+  is built from, clicks the plugin, and asks FL's script what landed in the
+  slot. `remove_effect` and `replace_effect` go through the slot's own menu the
+  same way. A sidechain is FL's route at level 0 plus a Fruity Limiter whose
+  SIDECHAIN number is set in its window, found by its hint. FL comes to the
+  front for a moment each time.
 
 Add your own sample folders in
 `%LOCALAPPDATA%\PatternSeeker\settings.json`: `"sampleFolders": ["D:\\Samples"]`.

@@ -142,9 +142,36 @@ that channel, in Hz, dB and Q. The master: `eq` with `channel="master"` (or
 `insert=0`; `insert` reaches any insert, e.g. a bus); keep it gentle (a
 subsonic cut, a broad dip under 1 dB). Both read the bands back from the plugin:
 report what it shows. The starting points were not chosen by ear, so ask the
-user to listen. Pattern Seeker can't load a plugin into an insert (opening an
-effect from outside FL always lands on the master), so when CFilteR-01 is
-missing, ask the user to add it.
+user to listen. When CFilteR-01 is missing from an insert, `add_effect` can load
+it ("CFilteR-01").
+
+Mixing is part of making anything. After a beat, a song or a hand-written
+instrumental is written, call `mix` with its genre; don't ask about the user's
+template or inserts first. It routes every channel to its own insert, adds
+CFilteR-01 wherever it's missing (inserts and master), sets the genre EQ (pass
+`eq=false` after hand-setting EQ with `eq`), adds the genre's insert effects
+(Soft Clipper on trap kicks and snares, Fast Dist on the 808, the user's CF-76
+on boom bap / band drums, CF-2A on bass and keys), reverb and echo buses with
+sends (Hall, Room, Echo), sidechains (the bass ducks under the kick in trap,
+boom bap, R&B and dance) and the master chain (CFilteR-01, a gentle EQ, Fruity
+Limiter). Plans live in `seeker/mixplan.py`: channels are sorted into kinds by
+name (Violins, Brass, Choir, 808, Crash...), so name hand-written channels
+plainly. Effects already on an insert are reused, never removed. `dry_run=true`
+shows the plan. Tell the user FL comes to the front for a minute or two, then
+report what was added and any `problems`; ask them to listen.
+
+Single changes: "add reverb", "saturate the 808" -> `effects` lists what can be
+loaded (FL's Plugin database), `add_effect` loads one into a channel's insert
+(or `insert=` a bus, `channel="master"`), `fx_params` / `set_fx` dial it in,
+`replace_effect` swaps one in place, `remove_effect` deletes one. "Sidechain the
+808 to the kick" -> `sidechain(channel="808", by="Kick")`. FL's API can't load
+or remove effects, so these click through the mixer (about 3 s the first time,
+while the slot list is measured, then 1-2 s each). Values are 0-1 in each
+plugin's own scale: read the text set_fx returns and adjust (Fruity Delay 3
+synced Time 0.187 = "3:0", a dotted 8th). Shared reverb and delay go on a bus:
+`send("Hall", channels=[...], level=)` names a free insert and sends to it;
+load the reverb with `add_effect(insert=<bus>)`, fully wet (Dry 0). The user
+wants effects set up by automation, not a stored library of chains.
 
 After building, list the channels added and the sound in each, and relay any
 `problems`. The kit sounds were chosen from their names, not by ear, so invite

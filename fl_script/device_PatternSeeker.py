@@ -22,7 +22,7 @@ Packet layout (mirrored in seeker/wire.py):
 FL rules that matter here: no threads, and nothing may raise out of a callback.
 """
 
-SCRIPT_VERSION = 16
+SCRIPT_VERSION = 19
 
 _ok = False
 _err = ""
@@ -471,6 +471,19 @@ def _slot_param(plugins, track, slot, i, name):
     return row
 
 
+def _route_of(src, dest):
+    """[on, level] of the route from one insert to another."""
+    try:
+        on = bool(mixer.getRouteSendActive(src, dest))
+    except Exception:
+        return [False, None]
+    try:
+        level = round(float(mixer.getRouteToLevel(src, dest)), 4) if on else None
+    except Exception:
+        level = None
+    return [on, level]
+
+
 def _mixer(req):
     """Mixer inserts: route a channel to one, select it, name it, read its effect
     slots, and set or read an effect's parameters.
@@ -481,7 +494,11 @@ def _mixer(req):
     select / track: the insert to look at (select also makes it the selected one).
     slots: list the effect slots.
     set: [[slot, parameter index or exact name, value 0..1], ...].
-    params: [slot, find, limit] lists an effect's parameters."""
+    params: [slot, find, limit] lists an effect's parameters.
+    sends: [[from insert, to insert, level 0..1 or None, on], ...] sends one insert
+    to another (an FX bus) and sets the send's level; the route to the master stays.
+    routesOf: an insert number: where it sends, [[to, level], ...].
+    routesInto: an insert number: what sends to it, [[from, level], ...]."""
     import plugins
     warnings, res = [], {"ok": True}
     if req.get("route"):
@@ -511,6 +528,37 @@ def _mixer(req):
             res["names"] = [str(mixer.getTrackName(t)) for t in range(1, last + 1)]
         except Exception as e:
             warnings.append("names: %s" % e)
+    if req.get("sends"):
+        done = []
+        for src, dest, level, on in req["sends"]:
+            src, dest = int(src), int(dest)
+            try:
+                mixer.setRouteTo(src, dest, 1 if on else 0)
+                if on and level is not None:
+                    mixer.setRouteToLevel(src, dest, max(0.0, min(1.0, float(level))))
+            except Exception as e:
+                warnings.append("send %d to %d: %s" % (src, dest, e))
+        try:
+            mixer.afterRoutingChanged()
+        except Exception as e:
+            warnings.append("routing refresh: %s" % e)
+        for src, dest, level, on in req["sends"]:
+            done.append([int(src), int(dest)] + _route_of(int(src), int(dest)))
+        res["sends"] = done
+    if req.get("routesOf") is not None:
+        src = int(req["routesOf"])
+        out = []
+        for dest in range(int(mixer.trackCount())):
+            if dest != src:
+                r = _route_of(src, dest)
+                if r[0]:
+                    out.append([dest, r[1]])
+        res["routesOf"] = out
+    if req.get("routesInto") is not None:
+        dest = int(req["routesInto"])
+        res["routesInto"] = [[src] + _route_of(src, dest)[1:]
+                             for src in range(1, int(mixer.trackCount()))
+                             if src != dest and _route_of(src, dest)[0]]
     track = req.get("track")
     if track is not None:
         track = int(track)
@@ -524,6 +572,11 @@ def _mixer(req):
                 mixer.setTrackName(track, str(req["name"]))
             except Exception as e:
                 warnings.append("name: %s" % e)
+        if req.get("color") is not None:
+            try:
+                mixer.setTrackColor(track, int(req["color"]))
+            except Exception as e:
+                warnings.append("color: %s" % e)
         res["track"] = track
         res["trackName"] = str(mixer.getTrackName(track))
         res["selected"] = int(mixer.trackNumber())
@@ -719,6 +772,10 @@ def _handle(req):
             res = _song(req)
         elif cmd == "mixer":
             res = _mixer(req)
+        elif cmd == "api":      # which calls this FL offers (names only)
+            import plugins
+            res = {"ok": True, "api": {m.__name__: sorted(n for n in dir(m) if not n.startswith("_"))
+                                        for m in (mixer, plugins, channels, general)}}
         elif cmd == "read":     # look, don't touch: used to check what FL stored
             bits, vel, pitch = _read_track(int(req["channel"]), SCAN_STEPS)
             res = {"ok": True, "bits": bits, "vel": vel, "pitch": pitch}
