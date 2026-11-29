@@ -26,7 +26,7 @@ import re
 # ---- kinds of channel ----------------------------------------------------------------------
 KINDS = [   # first match wins: orchestral plurals before "bass", fx before drums
     ("fx", r"crash|cymbal|riser|impact|sweep|reverse|uplift|downlift|\bfx\b|noise"),
-    ("strings", r"violin|viola|cello|string|orchestra|basses|contrabass|pizz"),
+    ("strings", r"violin|viola|cello|string|orchestra|basses|contrabass|pizz|harp"),
     ("brass", r"brass|horn|trumpet|trombone|tuba|sax|flute|oboe|clarinet|bassoon|winds?\b"),
     ("kick", r"kick|\bbd\b"),
     ("snare", r"snare|\bsd\b"),
@@ -88,6 +88,8 @@ KIND_EQ = {
     "guitar": [{"shape": "low cut", "freq": 120}, {"shape": "bell", "freq": 1200, "gain": -1.5, "q": 2},
                {"shape": "bell", "freq": 3000, "gain": -1, "q": 2}],
     "lead": [{"shape": "low cut", "freq": 250}],
+    "bass": [{"shape": "low cut", "freq": 25, "slope": 24},       # a second bass (an 808
+             {"shape": "bell", "freq": 250, "gain": -1.5, "q": 1.5}],  # under a bass guitar)
     "fx": [{"shape": "low cut", "freq": 200}, {"shape": "bell", "freq": 3000, "gain": -1.5, "q": 1.5}],
 }
 
@@ -158,6 +160,7 @@ PLANS = {
         "sidechain": [],
         "master": []},
     "classical": {
+        "drum_bus": False,
         "inserts": {},
         "buses": {"Hall": (HALL, {"strings": 0.55, "brass": 0.5, "keys": 0.4, "pad": 0.5,
                                   "lead": 0.45, "bass": 0.4, "perc": 0.35})},

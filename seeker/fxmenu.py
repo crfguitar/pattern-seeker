@@ -240,7 +240,9 @@ CONFIRM_CLASS = "TMsgForm"             # FL's "Confirm" box (Delete...)
 LIMITER_SC = (377, 310)
 LIMITER_PARK = (38, 234)
 SC_HINT = "sidechain input number"
-MIN_MIXER = (500, 450)      # smaller than this (at 100%) the slot list may not show
+MIN_MIXER = (500, 450)
+OPTIONS_BUTTON = (16, 15)   # the mixer's "Mixer options" arrow, from its top-left, at 100%
+LAYOUT_ROWS = 5             # the menu's last group: Dock to, Move left, Move right, Delete, Insert one      # smaller than this (at 100%) the slot list may not show
 
 
 class Loader:
@@ -504,6 +506,35 @@ class Loader:
             return True
         finally:
             self.screen.close(hwnd)
+
+
+def insert_track(loader):
+    """Add a mixer insert: "Mixer options" > Insert one, which puts a new, empty
+    insert BEFORE the selected one (FL keeps every route pointing at the right
+    track). The menu's last group must be exactly Dock to / Move left / Move right /
+    Delete / Insert one, so a different menu is never clicked: Delete sits right
+    above the row we want."""
+    screen = loader.screen
+    left, top, right, bottom = screen.rect()
+    s = screen.scale
+    x, y = left + OPTIONS_BUTTON[0] * s, top + OPTIONS_BUTTON[1] * s
+    if loader.hint_at(x, y, park=(left + 200 * s, y)).strip().lower() != "mixer options":
+        raise MenuError("Couldn't find FL's \"Mixer options\" button.")
+    screen.click(x, y)
+    box = screen.menu(1.5)
+    if box is None:
+        raise MenuError("The mixer's options menu didn't open.")
+    w, h, px = screen.grab(box)
+    cols = parse(w, h, px, s)
+    rows = cols[0][2] if cols else []
+    heads = [i for i, r in enumerate(rows) if r[0] == "header"]
+    tail = rows[heads[-1] + 1:] if heads else []
+    if len(tail) != LAYOUT_ROWS or any(r[0] != "item" for r in tail):
+        screen.key(0x1B)
+        raise MenuError("The mixer's options menu doesn't look like FL 2026's; nothing clicked.")
+    k, y0, y1 = tail[-1]
+    screen.click(box[0] + cols[0][0] + 40 * s, box[1] + (y0 + y1) / 2.0)
+    return True
 
 
 class MixerScreen:

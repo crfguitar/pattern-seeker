@@ -125,7 +125,8 @@ freezes while FL writes the pattern.
 | `replace_effect` | Swap an effect for another in the same slot |
 | `remove_effect`  | Delete an effect from an insert |
 | `sidechain`      | Duck one channel under another (the 808 under the kick) with Fruity Limiter |
-| `mix`            | The whole mix for a genre: CFilteR-01 everywhere, EQ, insert effects, buses, sidechains, master |
+| `drum_bus`       | Route the kit into one bus (glue compressor, clipper, makeup under a ceiling) and set it by playing the song and reading FL's meters |
+| `mix`            | The whole mix for a genre: CFilteR-01 everywhere, EQ, insert effects, buses, sidechains, a learned drum bus, master |
 
 ### Genre kits
 
@@ -300,6 +301,7 @@ Add your own sample folders in
   each part at its own level;
 - sidechains: the bass ducks under the kick in trap, boom bap, R&B and dance,
   and an 808 always does, lightly;
+- a drum bus (below), for every genre with drums;
 - the master: CFilteR-01 with a subsonic cut and a broad dip, then Fruity Limiter.
 
 Channels are sorted into kinds by name (`Violins`, `Brass`, `Choir`, `808`,
@@ -308,6 +310,24 @@ Effects already on an insert are reused and set, never removed, so running it
 twice adds nothing. `dry_run` returns the plan without touching FL. The plans
 are in `seeker/mixplan.py`, and every value in them was set on the plugin and
 read back, but none was chosen by ear: tune them to taste.
+
+**The drum bus learns its settings by listening.** `drum_bus` routes every
+kick, snare, clap, hat and percussion insert into one bus instead of the master
+(their reverb sends and sidechain keys stay), and puts CFilteR-01, the Fullerton
+Bus Compressor (4:1, 10 ms attack so the hits come through, Auto release),
+Fruity Soft Clipper and Fruity Limiter (makeup gain under a -0.3 dB ceiling) on
+it. A kit recorded clean has tall, thin hits: high peaks and little body, which
+is why it sounds low next to a band and why raising its fader doesn't help. So
+the bus is set by measurement: FL plays the song and the engine reads the mixer's
+meters about 50 times a second. It lowers the compressor's threshold until the
+bus loses about 3 dB on average (whatever the plugin's own calibration), then
+raises the makeup until the drums sit about 1 dB over the loudest part of the
+band, measuring again after each step. Without a bar to listen to, it finds the
+busiest spot of the song by listening at a few points. It reports the levels
+before and after and how much the clipper and limiter took back. On a clean live
+kit (Benediction, Shoebill drums) it added about 4.4 dB of body with peaks still
+under -1 dB. The mixer grows an insert for the bus when none is free (Mixer
+options > Insert one).
 
 How the effects get there. FL's script API sets an effect's parameters and a
 mixer route, but has no call that loads or removes one, so the mixer is driven
@@ -323,7 +343,13 @@ with the mouse, steered and checked the way the playlist is:
   window, which FL opens, is closed again.
 - **Removing and replacing** go through a used slot's own menu (the arrow left
   of its name): Delete..., confirmed, or Replace >, the same plugin list.
-- **Buses** (`send`) are plain mixer routes, set through the API.
+- **Buses** (`send`, `drum_bus`) are plain mixer routes, set through the API. A
+  new insert is added through the mixer's options menu (Insert one), but only
+  when that menu's last group is exactly what FL 2026 shows, since Delete sits
+  right above it.
+- **Levels** come from FL's peak meters while the song plays (the script's
+  `meter` command). Their average over a few seconds stands in for loudness; FL
+  has no RMS or offline render in its script API. FL plays out loud meanwhile.
 - **Sidechain**: FL's "Sidechain to this track" is a route at level 0, which
   the API can make. Fruity Limiter's SIDECHAIN input is not a parameter, so it
   is set in the Limiter's window, on the field its hint names.
@@ -413,7 +439,7 @@ the whole `mix` stay with the MCP tools.
 python -m unittest discover tests
 ```
 
-120 tests. They cover the music rules (every 808 note in key, chords voiced close,
+123 tests. They cover the music rules (every 808 note in key, chords voiced close,
 progressions that keep changing). They also load the **real FL controller
 script** against a simulated channel rack and drive it through the real SysEx
 encoder, for both the app's requests and the MCP engine (new beat, then Back
@@ -426,7 +452,8 @@ mixer routing and the EQ read-back (including a plugin that reports a value it
 didn't take). The effects are tested against a simulated mixer that answers
 hovers, opens FL's plugin menu as pixels at 100%, 125% and 150% scaling, and
 has slot menus, a Confirm box and Fruity Limiter's window; a whole `mix` runs
-on it from an empty mixer, and again to check it adds nothing. The desktop window's text for beats, songs, ballads and the rack
+on it from an empty mixer, and again to check it adds nothing. A toy meter model
+checks that the drum bus learns its glue and level. The desktop window's text for beats, songs, ballads and the rack
 is checked on real engine results. One test starts the MCP server over stdio,
 does the protocol handshake and calls a tool.
 

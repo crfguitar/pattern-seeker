@@ -871,7 +871,7 @@ class McpServerTest(unittest.TestCase):
                                  "set_channel", "build_rack", "route_channels", "eq",
                                  "mix_eq", "new_ballad", "effects", "add_effect",
                                  "fx_params", "set_fx", "send", "remove_effect",
-                                 "replace_effect", "sidechain", "mix"})
+                                 "replace_effect", "sidechain", "mix", "drum_bus"})
         self.assertFalse(getattr(genres, "is_error", getattr(genres, "isError", False)))
         self.assertIn("Trap", str(genres.content))
 

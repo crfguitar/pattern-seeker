@@ -341,14 +341,40 @@ def sidechain(channel: int | str, by: int | str, depth: str = "medium",
 
 
 @mcp.tool()
+def drum_bus(channels: list[int | str] | None = None, name: str = "Drums",
+             bar: int | None = None, glue: float = 3.0, lift: float = 1.0,
+             learn: bool = True) -> dict:
+    """Put the drums through one bus insert and make them sit: "the drums are too
+    low", "make the kit hit harder", "glue the drums".
+
+    Every drum channel (kick, snare, clap, hats, percussion; default all of them)
+    goes into the bus instead of the master (its reverb sends and sidechain keys
+    stay). On the bus: CFilteR-01, the Fullerton Bus Compressor, Fruity Soft
+    Clipper and Fruity Limiter (makeup gain under a -0.3 dB ceiling). A free
+    insert is used, or a new one is added to the mixer.
+
+    learn: FL plays the song (about 40 s, out loud) and the bus is set by its
+    meters: the compressor's threshold until the bus loses about `glue` dB on
+    average, then the makeup until the drums sit `lift` dB over the loudest part
+    of the band. bar: where to listen (default: the busiest spot, found by
+    listening). Returns the levels before and after, and `limiting`: how much the
+    clipper and limiter took back (over 6 dB may sound squashed: lower `lift`)."""
+    try:
+        return dict(ok=True, **engine.drum_bus(channels, name, bar, glue, lift, learn))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
 def mix(genre: str, eq: bool = True, fx: bool = True, master: bool = True,
-        dry_run: bool = False) -> dict:
+        dry_run: bool = False, drum_bus: bool = True) -> dict:
     """Mix the project for a genre, whatever is on the inserts already: every
     channel on its own insert with CFilteR-01 (added where missing), the genre's
     EQ (eq=false keeps EQ already set by hand), insert effects (soft clipping,
     808 saturation, CF-76 / CF-2A compression), reverb and echo buses with sends,
-    sidechains (the bass ducking under the kick in trap and dance), and the
-    master (CFilteR-01, a gentle EQ, a limiter).
+    sidechains (the bass ducking under the kick in trap and dance), a drum bus
+    learned from the meters (see drum_bus; FL plays the song for about 40 s), and
+    the master (CFilteR-01, a gentle EQ, a limiter).
 
     Channels are recognised by name (Kick, 808, Piano, Violins, Brass, Choir,
     Crash...), so hand-written pieces get mixed too. Effects already on an insert
@@ -356,7 +382,7 @@ def mix(genre: str, eq: bool = True, fx: bool = True, master: bool = True,
     front while effects are clicked in: a minute or two on a fresh project.
     Returns what was done and any `problems`."""
     try:
-        return dict(ok=True, **engine.mix(genre, eq, fx, master, dry_run))
+        return dict(ok=True, **engine.mix(genre, eq, fx, master, dry_run, drum_bus))
     except SeekerError as e:
         return _fail(e)
 

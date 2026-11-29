@@ -930,6 +930,200 @@ class Engine:
         return {"bus": target, "busName": name, "created": made, "sends": rows,
                 "warnings": out.get("warnings", [])}
 
+    # ---- buses and levels -----------------------------------------------------
+    def _insert_names(self):
+        res = self._ask({"cmd": "mixer", "names": self.MIXER_INSERTS}, timeout=4.0)
+        if res is None or "names" not in res:
+            raise SeekerError("FL Studio didn't list its mixer inserts.")
+        # FL lists one track past the last insert, unnamed: not an insert
+        return [n for n in res["names"]][:max(0, len(res["names"]) - 1)] \
+            if res["names"] and res["names"][-1] == "" else res["names"]
+
+    def _new_insert(self):
+        """Add an empty mixer insert (Mixer options > Insert one) and return its
+        number. It goes in before the last insert; routes follow their tracks."""
+        before = self._insert_names()
+        last = len(before)
+        self._in_mixer(last, lambda loader: fxmenu.insert_track(loader))
+        after = self._insert_names()
+        if len(after) != len(before) + 1:
+            if len(after) < len(before):
+                self._song(undo=1)
+            raise SeekerError("Adding a mixer insert didn't work (FL now has %d, had %d)."
+                              % (len(after), len(before)))
+        if after[last - 1] != "Insert %d" % last:
+            raise SeekerError("The new mixer insert isn't where it should be.")
+        return last
+
+    def _bus(self, name, color=None, avoid=()):
+        """The insert called `name`; else a free one (default name, no channel on it),
+        else a new one. Named and coloured."""
+        names = self._insert_names()
+        found = next((t for t, n in enumerate(names, 1)
+                      if n.strip().lower() == name.strip().lower()), None)
+        if found:
+            return found, False
+        used = {c.get("insert") for c in self._need_fl()["channels"]} | set(avoid)
+        free = next((t for t, n in enumerate(names, 1)
+                     if n.strip() == "Insert %d" % t and t not in used), None)
+        if free is None:
+            free = self._new_insert()
+        field = {"cmd": "mixer", "track": free, "name": name}
+        if color:
+            field["color"] = self._channel_change(None, color, None, None)["color"]
+        self._apply(field)
+        return free, True
+
+    MEASURE_SECONDS = 4.0       # how long a level is listened to (tests shorten it)
+    MEASURE_SKIP = 0.35         # the meters spike as the transport starts: ignore that
+
+    def _measure(self, inserts, bar, seconds=None):
+        """Play the song from `bar` and read the inserts' meters: {insert: (peak dB,
+        average dB)}. The average is of FL's peak meter, sampled ~50 times a second:
+        not RMS, but it moves with how loud a part sounds, which peaks don't."""
+        import math
+        self._ask({"cmd": "meter", "play": True, "bar": int(bar)}, 2.0)
+        seconds = self.MEASURE_SECONDS if seconds is None else seconds * self.MEASURE_SECONDS / 4.0
+        sums = {i: [0.0, 0.0, 0] for i in inserts}
+        start = time.time()
+        try:
+            while time.time() - start < seconds + self.MEASURE_SKIP:
+                res = self._ask({"cmd": "meter", "inserts": list(inserts)}, 1.0)
+                if not res or time.time() - start < self.MEASURE_SKIP:
+                    continue
+                for i, left, right in res.get("peaks", []):
+                    level = max(left, right)
+                    sums[i][0] = max(sums[i][0], level)
+                    sums[i][1] += level
+                    sums[i][2] += 1
+        finally:
+            self._ask({"cmd": "meter", "play": False}, 2.0)
+
+        def db(x):
+            return round(20 * math.log10(x), 1) if x > 1e-6 else None
+        return {i: (db(p), db(total / n) if n else None) for i, (p, total, n) in sums.items()}
+
+    def _busiest_bar(self, inserts):
+        """Where the drums play hardest: a short listen at a few points of the song."""
+        song = self._song()
+        bars = max(1, int(song.get("songTicks", 0) // max(1, song.get("ticksPerBar", 384))) + 1)
+        best, where = None, 1
+        for frac in (0.15, 0.35, 0.55, 0.75):
+            bar = max(1, int(bars * frac))
+            got = self._measure(inserts, bar, 1.5)
+            level = max((a for p, a in got.values() if a is not None), default=None)
+            if level is not None and (best is None or level > best):
+                best, where = level, bar
+        return where
+
+    DRUM_KINDS = ("kick", "snare", "clap", "hat", "perc")
+    # the bus chain, values on each plugin's own scale (read back live 2026-11-29):
+    # Fullerton Bus Compressor ratio 0.5 = 4:1, attack 0.8 = 10 ms, release 1.0 = Auto,
+    # threshold 0..1 = -20..+20 dBu where dBFS ~ dBu - 22; Fruity Limiter Gain
+    # 0.5 = 0 dB, +3.62 dB per 0.1 above it; ceiling 0.49 = -0.3 dB
+    BUS_GLUE = ("Fullerton Bus Compressor", {"Ratio": 0.5, "Attack": 0.8, "Release": 1.0,
+                                             "Makeup": 0.0, "Mix": 1.0, "Sidechain HPF": 0.0})
+    BUS_CLIP = ("Fruity Soft Clipper", {})          # shaves the hits' tips so the body can rise
+    BUS_CEILING = ("Fruity Limiter", {"Limiter ceiling": 0.49, "Gain": 0.5})
+    BUS_EQ = [{"shape": "low cut", "freq": 30, "slope": 24},
+              {"shape": "bell", "freq": 400, "gain": -1.5, "q": 1.2}]
+
+    @_locked
+    def drum_bus(self, channels=None, name="Drums", bar=None, glue=3.0, lift=1.0, learn=True):
+        """Put the drums through one insert and make them sit: every drum channel
+        routed into the bus instead of the master (its reverb sends and sidechain
+        keys stay), then CFilteR-01, the Fullerton Bus Compressor and Fruity Limiter
+        (makeup gain under a -0.3 dB ceiling) on the bus.
+
+        learn: play the song and set the bus by its meters: the compressor's
+        threshold until the bus loses about `glue` dB on average, then the makeup
+        until the drums sit `lift` dB over the loudest part of the band. bar: where
+        to listen (default: the busiest spot, found by listening). FL plays audio
+        while it measures."""
+        hb = self._need_fl()
+        rack = hb["channels"]
+        if channels:
+            drums = [self._find_channel(rack, c) for c in channels]
+        else:
+            drums = [c for c in rack if mixplan.kind_of(c["name"], None) in self.DRUM_KINDS]
+        drums = [c for c in drums if c.get("insert")]
+        if not drums:
+            raise SeekerError("No drum channel with its own insert (route_channels first).")
+        bus, made = self._bus(name, "#B04A3A", avoid=[c["insert"] for c in drums])
+        sends = []
+        for c in drums:
+            sends += [[c["insert"], bus, None, True], [c["insert"], 0, None, False]]
+        self._apply({"cmd": "mixer", "sends": sends})
+        off_master = [c["name"] for c in drums
+                      if any(r[0] == 0 for r in self._apply(
+                          {"cmd": "mixer", "routesOf": c["insert"]}).get("routesOf", []))]
+        out = {"bus": bus, "busName": name, "created": made,
+               "drums": [{"channel": c["name"], "insert": c["insert"]} for c in drums],
+               "warnings": ["%s still goes to the master too" % n for n in off_master]}
+        if self._has_effect(bus, CFILTER) is None:
+            self.add_effect(CFILTER, insert=bus)
+        self.eq(None, self.BUS_EQ, insert=bus)
+        glue_slot, _ = self._ensure_effect(bus, *self.BUS_GLUE)
+        clip_slot, _ = self._ensure_effect(bus, *self.BUS_CLIP)
+        ceil_slot, _ = self._ensure_effect(bus, *self.BUS_CEILING)
+        if not glue_slot < clip_slot < ceil_slot:
+            out["warnings"].append("The bus chain isn't in order (EQ, compressor, clipper, "
+                                   "limiter); move the slots in FL.")
+        if not learn:
+            return out
+        band = [c["insert"] for c in rack if c.get("insert") and c not in drums
+                and "808" not in c["name"]          # its sub peaks aren't what's heard
+                and mixplan.kind_of(c["name"], None) in ("keys", "bass", "strings", "brass",
+                                                          "pad", "guitar", "lead")]
+        listen = [bus] + band
+        where = bar or self._busiest_bar([bus])
+        # 1. the bus without the compressor, then with it, lowering the threshold
+        self.set_fx(glue_slot, {"Bypass": 1.0}, insert=bus)
+        dry = self._measure(listen, where)
+        self.set_fx(glue_slot, {"Bypass": 0.0}, insert=bus)
+        peak, avg = dry[bus]
+        if avg is None:
+            raise SeekerError("The drum bus is silent at bar %d: give a bar where the drums play."
+                              % where)
+        # The meter's average barely moves while the hits pass a 10 ms attack, so the
+        # threshold has to go well under it (seen live: 1 dB after four timid steps).
+        thresh_dbfs = avg - glue - 4                   # a first guess under the average
+        steps = []
+        for attempt in range(6):
+            thresh_dbfs = max(-42.0, min(-2.0, thresh_dbfs))
+            value = max(0.0, min(1.0, 0.5 + (thresh_dbfs + 22) / 40.0))
+            self.set_fx(glue_slot, {"Threshold": value}, insert=bus)
+            wet = self._measure([bus], where, 3.0)[bus]
+            reduction = avg - wet[1] if wet[1] is not None else 0.0
+            steps.append({"threshold": round(thresh_dbfs + 22, 1), "reduction": round(reduction, 1)})
+            if abs(reduction - glue) <= 0.75:
+                break
+            thresh_dbfs += max(-6.0, min(6.0, (reduction - glue) * 2.0))
+        # 2. makeup: the drums `lift` dB over the band's loudest part, under the ceiling
+        ref = max((dry[i][1] for i in band if dry.get(i) and dry[i][1] is not None),
+                  default=None)
+        makeup, final = 0.0, self._measure(listen, where, 3.0)
+        if ref is not None:
+            for attempt in range(3):                    # the ceiling eats some of each step
+                short = ref + lift - final[bus][1] if final[bus][1] is not None else 0.0
+                if abs(short) <= 0.75:
+                    break
+                makeup = max(0.0, min(12.0, makeup + short))
+                self.set_fx(ceil_slot, {"Gain": 0.5 + makeup / 36.2}, insert=bus)
+                final = self._measure(listen, where, 3.0)
+        glued = avg - (steps[-1]["reduction"] if steps else 0.0)     # after the compressor
+        gained = (final[bus][1] if final[bus][1] is not None else glued) - glued
+        out.update({"bar": where, "before": {"peak": peak, "average": avg},
+                    "glue": steps, "makeup": round(makeup, 1),
+                    "after": {"peak": final[bus][0], "average": final[bus][1]},
+                    "bandLoudest": ref,
+                    # what the clipper and limiter took back of the makeup, on average
+                    "limiting": round(max(0.0, makeup - gained), 1)})
+        if out["limiting"] > 6:
+            out["warnings"].append("The clipper and limiter take about %.0f dB back: the kit "
+                                   "may sound squashed. Ask for less lift." % out["limiting"])
+        return out
+
     # ---- the whole mix -------------------------------------------------------
     def _has_effect(self, insert, plugin):
         """Slot number (1-10) of `plugin` on an insert, or None."""
@@ -948,7 +1142,7 @@ class Engine:
         return slot, added
 
     @_locked
-    def mix(self, genre, eq=True, fx=True, master=True, dry_run=False):
+    def mix(self, genre, eq=True, fx=True, master=True, dry_run=False, drum_bus=True):
         """Set up the mixer for a genre, whatever is on the inserts already:
         every channel on its own insert with CFilteR-01 (added where missing), the
         genre's EQ, insert effects (clipping, saturation, CF-76 / CF-2A compression),
@@ -978,14 +1172,14 @@ class Engine:
             if members:
                 sends.append((bus, plugin, params, members))
         chains = []
-        rules = list(plan["sidechain"])
-        if not any(t == "bass" for t, _, _ in rules) and any(
-                c["kind"] == "bass" and "808" in c["name"] for c in chans):
-            rules.append(("bass", "kick", "light"))     # an 808 always breathes with the kick
-        for (target, source, depth) in rules:
+        rules = [r + (None,) for r in plan["sidechain"]]
+        if not any(r[0] == "bass" for r in rules):
+            # an 808 always breathes with the kick; a bass guitar playing runs doesn't
+            rules.append(("bass", "kick", "light", "808"))
+        for (target, source, depth, named) in rules:
             src = next((c for c in chans if c["kind"] == source), None)
             for c in chans:
-                if src and c["kind"] == target and c is not src:
+                if src and c["kind"] == target and c is not src and                         (named is None or named in c["name"]):
                     chains.append((c, src, depth))
         if dry_run:
             out["plan"] = {
@@ -995,7 +1189,9 @@ class Engine:
                           for bus, plugin, params, m in sends},
                 "sidechain": ["%s ducks under %s (%s)" % (c["name"], s["name"], d)
                               for c, s, d in chains],
-                "master": ["CFilteR-01"] + [p for p, _ in plan["master"]] if master else []}
+                "master": ["CFilteR-01"] + [p for p, _ in plan["master"]] if master else [],
+                "drumBus": [c["name"] for c in chans if c["kind"] in self.DRUM_KINDS]
+                if drum_bus and plan.get("drum_bus", True) else []}
             return out
 
         def step(label, call):
@@ -1044,6 +1240,13 @@ class Engine:
             for c, src, depth in chains:
                 step("%s ducks under %s" % (c["name"], src["name"]),
                      lambda c=c, s=src, d=depth: self.sidechain(c["index"], s["index"], d))
+        drums = [c for c in chans if c["kind"] in self.DRUM_KINDS]
+        if fx and drum_bus and plan.get("drum_bus", True) and len(drums) > 1:
+            done = step("drum bus", lambda: self.drum_bus([c["index"] for c in drums]))
+            if done:
+                out["drumBus"] = {k: done.get(k) for k in ("bus", "bar", "glue", "makeup",
+                                                           "before", "after", "limiting")}
+                out["problems"] += done.get("warnings", [])
         if master:
             if self._has_effect(0, CFILTER) is None:
                 step("CFilteR-01 on the master", lambda: self.add_effect(CFILTER, insert=0))
