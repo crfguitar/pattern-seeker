@@ -19,9 +19,9 @@ from seeker import ballad, eq, fxmenu, kits, link, mixplan, pianoroll, playlist,
 from seeker.generator import (CYCLE, KEYS, Seeker, add_passing, bass_pitches, chord_name, in_register,
                               chord_notes, pad_notes)
 from seeker.library import GENRES
+from seeker.mapping import build_tracks, detect_role, fit_rack, map_rack
 
 CFILTER = eq.PLUGIN     # the user's EQ, on every insert
-from seeker.mapping import build_tracks, detect_role, fit_rack, map_rack
 
 APPLY_TIMEOUT = 10.0    # a 64-bar pattern takes FL about 3 s to write
 LOAD_TIMEOUT = 40.0     # a big VST can take a while to open
@@ -734,9 +734,13 @@ class Engine:
                                                     lambda i: self._slots(i)[0])
                 self._fx_loader.screen = screen
                 self._fx_loader.editors = screen.editors()
-                got = action(self._fx_loader)
-                time.sleep(0.3)         # a plugin's window opens a moment after it loads
-                closed = screen.close_new(self._fx_loader.editors) > 0
+                was = screen.enlarge()      # a mixer too small to show its slots
+                try:
+                    got = action(self._fx_loader)
+                    time.sleep(0.3)     # a plugin's window opens a moment after it loads
+                    closed = screen.close_new(self._fx_loader.editors) > 0
+                finally:
+                    screen.restore(was)
         except fxmenu.MenuError as e:
             raise SeekerError(str(e))
         finally:
@@ -974,7 +978,11 @@ class Engine:
             if members:
                 sends.append((bus, plugin, params, members))
         chains = []
-        for (target, source, depth) in plan["sidechain"]:
+        rules = list(plan["sidechain"])
+        if not any(t == "bass" for t, _, _ in rules) and any(
+                c["kind"] == "bass" and "808" in c["name"] for c in chans):
+            rules.append(("bass", "kick", "light"))     # an 808 always breathes with the kick
+        for (target, source, depth) in rules:
             src = next((c for c in chans if c["kind"] == source), None)
             for c in chans:
                 if src and c["kind"] == target and c is not src:
@@ -1015,7 +1023,7 @@ class Engine:
             done = step("EQ", lambda: self.mix_eq(key))
             out["problems"] += (done or {}).get("problems", [])
             for c in chans:         # the parts no beat role covers: by kind
-                bands = mixplan.KIND_EQ.get(c["kind"])
+                bands = mixplan.eq_for_channel(c["name"], c["kind"])
                 if bands and c["index"] not in roles:
                     step("EQ on %s" % c["name"], lambda c=c, b=bands: self.eq(c["index"], b))
         if fx:

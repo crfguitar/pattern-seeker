@@ -91,6 +91,22 @@ KIND_EQ = {
     "fx": [{"shape": "low cut", "freq": 200}, {"shape": "bell", "freq": 3000, "gain": -1.5, "q": 1.5}],
 }
 
+# a section's own low cut, just under its lowest open string (violin G3, viola C3,
+# cello C2, double bass E1): the generic strings cut at 60 Hz is far too low for
+# violins (seen on Corner Psalm, whose violins play from D5 up)
+SECTION_CUT = [(r"violin", 180), (r"viola", 120), (r"cello", 60), (r"basses|contrabass", 35)]
+
+
+def eq_for_channel(name, kind):
+    """KIND_EQ for a channel, with an orchestral section's low cut put right."""
+    bands = [dict(b) for b in KIND_EQ.get(kind, [])]
+    for pattern, freq in SECTION_CUT:
+        if re.search(pattern, (name or "").lower()) and bands and bands[0]["shape"] == "low cut":
+            bands[0]["freq"] = freq
+            break
+    return bands
+
+
 # ---- plans per family of genres ------------------------------------------------------------
 FAMILY = {"trap": "trap", "drill": "trap", "jersey": "trap", "dubstep": "dance",
           "boombap": "boombap", "lofi": "boombap",

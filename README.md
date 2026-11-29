@@ -25,9 +25,12 @@ Longer forms are written note by note: a 40-bar jazz ballad in one request, or
 a whole hand-composed piece (the `examples/` hold two three-movement pieces for
 chamber orchestra) in one call.
 
-Every channel gets its own named mixer insert, and the EQ is set on
-CFilteR-01 in each insert, in Hz, dB and Q, from a genre's starting points or
-worked out from a piece's score.
+It mixes what it writes, too. One request sets up the whole mixer for a genre,
+whatever is on the inserts already: every channel on its own named insert, an EQ
+(CFilteR-01) on each one and on the master, compression, clipping and saturation
+where the genre wants them, reverb and echo buses with sends, the 808 ducking
+under the kick, and a limiter on the master. Effects can also be added, swapped,
+removed and dialled in one at a time.
 
 There are two ways to drive it:
 
@@ -39,7 +42,8 @@ There are two ways to drive it:
   (or any MCP client) can make beats from a plain request: *"give me a lo-fi beat
   in A minor, no pad"*, *"another one"*, *"go back, I liked the last one"*,
   *"set up a house track from scratch at 124"*, *"add a Sytrus pluck and darken it"*,
-  *"make it a full song, verse chorus verse chorus bridge chorus"*.
+  *"make it a full song, verse chorus verse chorus bridge chorus"*,
+  *"mix it"*, *"sidechain the 808 to the kick"*, *"put a hall reverb on the strings"*.
 
 ## How it works
 
@@ -80,6 +84,11 @@ freezes while FL writes the pattern.
   a piano-roll script with the notes baked in. FL aims the piano roll at the keys
   channel and the app runs the script from the Tools menu itself. It confirms the
   edit landed through FL's refresh flags, then restores your view.
+- **The mixer** (`seeker/fxmenu.py`, `seeker/mixplan.py`, `seeker/eq.py`): FL's
+  API can set an effect's parameters and a mixer route, but can't load or remove
+  an effect. Pattern Seeker clicks those through FL's own menus, reading the
+  screen to know where it is (see *Mixing and effects*). `mixplan.py` holds what
+  each genre's mix gets.
 - **Safety**: the FL script checks that the rack it was planned against hasn't
   changed (`rack_changed`). It returns the previous steps so Back is exact, tiles
   drums to the pattern's length, and only replaces its own colour-9 piano-roll
@@ -106,7 +115,7 @@ freezes while FL writes the pattern.
 | `write_song`     | A hand-written piece in one call: a new pattern per section with every part's notes, laid out in the playlist (`arrange=false` writes the patterns only, for repeats and gaps between movements) |
 | `new_ballad`     | A whole jazz ballad written note by note (intro, A A B A + tag, 40 bars) for the jazz trio; `seed` rebuilds the same one |
 | `route_channels` | Give every channel its own named, coloured mixer insert instead of the master |
-| `eq`             | One channel's EQ on CFilteR-01 in its insert, in Hz / dB / Q, read back from the plugin |
+| `eq`             | One channel's EQ on CFilteR-01 in its insert (or the master, or any insert by number), in Hz / dB / Q, read back from the plugin |
 | `mix_eq`         | The genre's starting EQ on every part's insert |
 | `effects`        | The effects `add_effect` can load (FL's Plugin database) |
 | `add_effect`     | Load an effect into a channel's insert, a bus or the master |
@@ -218,14 +227,19 @@ playlist.
 
 Songs in other styles follow the same pattern (plan, then `write`):
 `midwest_emo.py` (indie rock / midwest emo, F major, 148 BPM) and
-`indietronica.py` (D major, 116 BPM) on FL's own instruments, and six
-instrumentals with room for a rapper, each built on one drum kit or sample
-pack: `crate_weather.py` (underground boom bap), `first_light.py` (a soul
-flip), `inner_light.py` and `trap_gods.py` (trap), `lucid_arcade.py`
-(bright, bouncy half-time) and `requiem_block.py` (chamber-orchestra hip
-hop). Those six look for their packs under `~/Music/Samples`, or wherever
-the `PATTERN_SEEKER_SAMPLES` environment variable points. Swap the file
-names in their sound tables for your own kits.
+`indietronica.py` (D major, 116 BPM) on FL's own instruments, and nine
+instrumentals with room for a rapper: `crate_weather.py` (underground boom
+bap), `first_light.py` (a soul flip), `inner_light.py` and `trap_gods.py`
+(trap), `lucid_arcade.py` (bright, bouncy half-time), `requiem_block.py`
+(chamber-orchestra hip hop), `walkout.py` (cinematic orchestral trap: piano,
+brass stabs, strings, choir), `block_hymn.py` (a soul-chop street beat:
+Rhodes, organ, muted guitar, trumpet stabs) and `corner_psalm.py` (a gospel
+album-intro: grand piano, choir, strings, long verses and no hook). In those
+last three the verses keep the midrange open (drums, bass and one keys part),
+the drums and bass drop out for the last two beats of each 8-bar phrase, and
+the hooks bring in the rest. All nine look for their drum kits and sample packs under `~/Music/Samples`,
+or wherever the `PATTERN_SEEKER_SAMPLES` environment variable points. Swap the
+file names in their sound tables for your own kits.
 
 Dynamics are velocity, and FLEX turns velocity straight into loudness, so the
 Divertimento keeps pp to ff within velocity 54-88. Changes are smoothed into
@@ -266,21 +280,77 @@ Limits:
   works for plugins that show the preset's name in FL's hint bar after a step
   (FLEX does). For the others (FL Keys), step with `preset=1`, or add a new
   channel from the preset's file.
-- FL's script API can't load an effect into a mixer insert, so `add_effect`
-  clicks it in: it finds the slot from FL's hint bar, reads the plugin menu's
-  rows off the screen, checks them against the Plugin database folder the menu
-  is built from, clicks the plugin, and asks FL's script what landed in the
-  slot. `remove_effect` and `replace_effect` go through the slot's own menu the
-  same way. A sidechain is FL's route at level 0 plus a Fruity Limiter whose
-  SIDECHAIN number is set in its window, found by its hint. FL comes to the
-  front for a moment each time.
 
 Add your own sample folders in
 `%LOCALAPPDATA%\PatternSeeker\settings.json`: `"sampleFolders": ["D:\\Samples"]`.
 
+### Mixing and effects
+
+`mix` sets up the mixer for a genre in one call, whatever is on the inserts:
+
+- every channel on its own named insert (`route_channels`);
+- CFilteR-01 on every insert and on the master, added where it is missing;
+- the genre's EQ for the beat's parts (`kits.GENRE_EQ`), and an EQ by kind for
+  everything else: keys, brass, strings, pad, guitar, lead, effects. Orchestral
+  sections get a low cut under their lowest open string;
+- insert effects for the genre's family: Fruity Soft Clipper on trap kicks and
+  snares, Fruity Fast Dist on the 808, CF-76 (a 1176) in parallel on boom bap
+  and band drums, CF-2A (an LA-2A) on bass and keys;
+- reverb and echo buses (Hall, Room, Echo) on free inserts, with a send from
+  each part at its own level;
+- sidechains: the bass ducks under the kick in trap, boom bap, R&B and dance,
+  and an 808 always does, lightly;
+- the master: CFilteR-01 with a subsonic cut and a broad dip, then Fruity Limiter.
+
+Channels are sorted into kinds by name (`Violins`, `Brass`, `Choir`, `808`,
+`Crash`...), so a hand-written piece is mixed as well as a generated beat.
+Effects already on an insert are reused and set, never removed, so running it
+twice adds nothing. `dry_run` returns the plan without touching FL. The plans
+are in `seeker/mixplan.py`, and every value in them was set on the plugin and
+read back, but none was chosen by ear: tune them to taste.
+
+How the effects get there. FL's script API sets an effect's parameters and a
+mixer route, but has no call that loads or removes one, so the mixer is driven
+with the mouse, steered and checked the way the playlist is:
+
+- **Loading** (`add_effect`): hovering the mixer's slot list makes FL's hint bar
+  name each slot ("FX slot 3 options"), which finds the row. Clicking an empty
+  slot opens FL's plugin menu. That menu is built from the Plugin database folder
+  (`Documents/Image-Line/FL Studio/Presets/Plugin database/Effects`), so the
+  rows it must have are known. Its columns, headings and rows are read off the
+  screen and matched against that list, and the plugin is only clicked when the
+  two agree. FL's script then confirms what landed in the slot, and the plugin's
+  window, which FL opens, is closed again.
+- **Removing and replacing** go through a used slot's own menu (the arrow left
+  of its name): Delete..., confirmed, or Replace >, the same plugin list.
+- **Buses** (`send`) are plain mixer routes, set through the API.
+- **Sidechain**: FL's "Sidechain to this track" is a route at level 0, which
+  the API can make. Fruity Limiter's SIDECHAIN input is not a parameter, so it
+  is set in the Limiter's window, on the field its hint names.
+
+Limits:
+
+- FL comes to the front and the mouse moves while effects are clicked in (about
+  3 seconds to measure the slot list the first time, then 1-2 seconds each; a
+  whole mix takes under a minute). A mixer too small to show its slot list is
+  maximised for the duration and put back.
+- Only effects in the Plugin database can be loaded (`effects` lists them). The
+  screen reading was measured on FL Studio 2026's default theme.
+- CFilteR-01, CF-76 and CF-2A are the author's own plugins. Without them, the
+  steps that need them are reported under `problems` and the rest of the mix
+  still happens. The compressors can be swapped for your own in
+  `seeker/mixplan.py`; the EQ needs CFilteR-01, whose parameters `seeker/eq.py`
+  knows.
+- Parameters are on each plugin's own 0-1 scale. `set_fx` returns what the
+  plugin shows ("2.5sec", "-22.0dB"), so a value can be checked and adjusted.
+- The sidechain input number assumes FL numbers a track's inputs in insert
+  order; it was checked live with one input.
+
 ### Setup
 
 1. Python 3.10+ and `pip install -r requirements.txt` (only the MCP server needs it; the window has no dependencies).
+   The mix uses the CFilteR-01, CF-76 and CF-2A plugins where they are installed
+   (see *Mixing and effects*); everything else is stock FL Studio.
 2. [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) with two
    ports, `Pattern Seeker In` and `Pattern Seeker Out`.
 3. Start the server or the app once. It installs the controller script into
@@ -334,7 +404,8 @@ first. The tabs say where it goes:
 
 **◀ Back** undoes the last beat, or takes a song's clips out of the playlist.
 The window uses the same MIDI setup (steps 2-4). Writing single notes
-(`write_part`), per-band EQ and plugin parameters stay with the MCP tools.
+(`write_part`), per-band EQ, plugin parameters, effects, buses, sidechains and
+the whole `mix` stay with the MCP tools.
 
 ## Tests
 
@@ -342,7 +413,7 @@ The window uses the same MIDI setup (steps 2-4). Writing single notes
 python -m unittest discover tests
 ```
 
-101 tests. They cover the music rules (every 808 note in key, chords voiced close,
+120 tests. They cover the music rules (every 808 note in key, chords voiced close,
 progressions that keep changing). They also load the **real FL controller
 script** against a simulated channel rack and drive it through the real SysEx
 encoder, for both the app's requests and the MCP engine (new beat, then Back
@@ -352,7 +423,10 @@ against a simulated playlist window that answers hovers and clicks the way FL
 does (snap menu, scrolling, a channel rack in the way), and so are the jazz
 ballad (480 generated ballads checked for clashes and lengths), `write_song`,
 mixer routing and the EQ read-back (including a plugin that reports a value it
-didn't take). The desktop window's text for beats, songs, ballads and the rack
+didn't take). The effects are tested against a simulated mixer that answers
+hovers, opens FL's plugin menu as pixels at 100%, 125% and 150% scaling, and
+has slot menus, a Confirm box and Fruity Limiter's window; a whole `mix` runs
+on it from an empty mixer, and again to check it adds nothing. The desktop window's text for beats, songs, ballads and the rack
 is checked on real engine results. One test starts the MCP server over stdio,
 does the protocol handshake and calls a tool.
 

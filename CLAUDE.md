@@ -86,6 +86,15 @@ When the user wants a song, an arrangement, a structure ("verse chorus verse",
   time and cuts the part that is accompanying, never the tune: at most two
   bells per part, -1.5 to -3 dB, Q 2.5-3.5, nothing above 4 kHz, no boosts.
   Apply the bands with `eq` per channel.
+- "Make a (Meek Mill / street rap / ...) instrumental", "a beat for a rapper"
+  -> hand-write it as a script in `examples/`, then `build`, `write`, `arrange`
+  and `mix`. The models the user liked: `walkout.py` (cinematic orchestral trap),
+  `block_hymn.py` (soul-chop street beat) and `corner_psalm.py` (gospel album
+  intro, long verses, no hook). What makes room for a rapper: verses are drums,
+  808 and one keys part; hooks bring in the rest; the drums and 808 drop out for
+  the last two beats of each 8-bar phrase; no busy lead on top. Measure a
+  sample's pitch before writing an 808 or one-shot line, and pick drum kits the
+  last pieces didn't use when the user asks for something different.
 
 Tell the user beforehand that FL comes to the front and the mouse moves for a
 few seconds. Afterwards reply with the structure, the bars each section covers
@@ -134,8 +143,8 @@ index N (the first instrument after FL's Sampler gets insert 1), and never
 takes an insert that is in use or that the user named. Mention the inserts
 when listing channels.
 
-EQ runs on CFilteR-01, the user's own Pro-Q 4 clone, which their template has
-in slot 1 of mixer inserts 1-10. "EQ the mix", "make the parts fit" →
+EQ runs on CFilteR-01, the user's own Pro-Q 4 clone (`mix` adds it to every
+insert and the master where it's missing). "EQ the mix", "make the parts fit" →
 `mix_eq` with the genre: starting points from `kits.GENRE_EQ` (else
 `DEFAULT_EQ`). "Cut the Rhodes below 150", "less boom on the bass" → `eq` for
 that channel, in Hz, dB and Q. The master: `eq` with `channel="master"` (or
@@ -188,8 +197,10 @@ MIDI settings, or that the Pattern Seeker window is open and holding the ports.
 - Tests: `python -m unittest discover tests`. They run the real FL controller script
   against a simulated rack.
 - `mcp_server.py` talks MCP over stdout, so nothing may print to stdout. Log to stderr.
-- Only one process can open the loopMIDI ports. Close the window before testing the
-  server, and the other way round.
+- With the classic Windows MIDI driver only one process can open the loopMIDI
+  ports; under the Windows MIDI Service (this PC) the example scripts and the MCP
+  server share them. A running MCP server keeps its old code: changes to
+  `seeker/` need it restarted (scripts in `examples/` pick them up at once).
 - After changing `fl_script/`, bump `SCRIPT_VERSION`, then reload it in FL: View >
   Script output > Pattern Seeker In tab > Reload script.
 - Genre kits and channel styles live in `seeker/kits.py`; which channel plays which
@@ -197,5 +208,11 @@ MIDI settings, or that the Pattern Seeker window is open and holding the ports.
 - Placing clips in the playlist is `seeker/playlist.py`: mouse clicks steered and
   checked by FL's hint bar (the `song` command of the FL script). The tests
   drive it against `FakeScreen` in `tests/test_playlist.py`.
+- Effects in mixer slots are `seeker/fxmenu.py` (the slot list found by hint,
+  FL's plugin menu read as pixels and matched against the Plugin database,
+  slot menus, Fruity Limiter's SIDECHAIN field); what a mix gets is
+  `seeker/mixplan.py`. The tests drive them against `FakeMixer` in
+  `tests/test_fx.py`. Scales of each plugin's 0-1 parameters, as read back
+  live, are in mixplan's docstring.
 - FL controller scripts (`fl_script/`) can't use file I/O, `ctypes` or `subprocess`.
   Everything crosses as SysEx (`seeker/wire.py`).

@@ -240,6 +240,7 @@ CONFIRM_CLASS = "TMsgForm"             # FL's "Confirm" box (Delete...)
 LIMITER_SC = (377, 310)
 LIMITER_PARK = (38, 234)
 SC_HINT = "sidechain input number"
+MIN_MIXER = (500, 450)      # smaller than this (at 100%) the slot list may not show
 
 
 class Loader:
@@ -324,9 +325,13 @@ class Loader:
 
     def slot_point(self, slot):
         """Where slot number `slot` (1-10) is, checked against the hint."""
+        rect = self.screen.rect()
+        if rect != getattr(self, "measured_in", None):
+            self.geometry, self.arrow_dx = None, None   # the window moved or changed size
         for again in (False, True):
             if self.geometry is None or again:
                 self.geometry = self.find_slots()
+                self.measured_in = rect
             x, first, pitch = self.geometry
             y = first + (slot - 1) * pitch
             hint = self.hint_at(x, y)
@@ -580,6 +585,32 @@ class MixerScreen:
 
             def close(self, hwnd):
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)        # WM_CLOSE
+
+            def enlarge(self):
+                """Maximise the mixer when it is too small to show its slot list (seen:
+                the user kept it as a thin strip). Returns how to put it back, or None."""
+                import time as _t
+                left, top, right, bottom = self.rect()
+                if bottom - top >= MIN_MIXER[1] * self.scale and \
+                        right - left >= MIN_MIXER[0] * self.scale:
+                    return None
+                parent = user32.GetParent(self.hwnd)
+                corner = wintypes.POINT(left, top)
+                if parent:
+                    user32.ScreenToClient(parent, ctypes.byref(corner))
+                was = (bool(user32.IsZoomed(self.hwnd)), corner.x, corner.y,
+                       right - left, bottom - top)
+                user32.ShowWindow(self.hwnd, 3)                 # SW_MAXIMIZE
+                _t.sleep(0.5)
+                return was
+
+            def restore(self, was):
+                if not was:
+                    return
+                zoomed, x, y, w, h = was
+                if not zoomed:
+                    user32.ShowWindow(self.hwnd, 9)             # SW_RESTORE
+                    user32.MoveWindow(self.hwnd, x, y, w, h, True)
 
             def editors(self):
                 return set(_editors())
