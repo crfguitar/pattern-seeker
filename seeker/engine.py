@@ -15,10 +15,12 @@ import random
 import threading
 import time
 
-from seeker import ballad, eq, kits, link, pianoroll, playlist, sounds
+from seeker import ballad, eq, fxmenu, kits, link, mixplan, pianoroll, playlist, sounds
 from seeker.generator import (CYCLE, KEYS, Seeker, add_passing, bass_pitches, chord_name, in_register,
                               chord_notes, pad_notes)
 from seeker.library import GENRES
+
+CFILTER = eq.PLUGIN     # the user's EQ, on every insert
 from seeker.mapping import build_tracks, detect_role, fit_rack, map_rack
 
 APPLY_TIMEOUT = 10.0    # a 64-bar pattern takes FL about 3 s to write
@@ -89,6 +91,7 @@ class Engine:
         self.history = []       # (pattern, previous steps, previous piano rolls)
         self.last_rolls = {}    # pattern -> {role: notes we last wrote to its piano roll}
         self.last_beat = None   # summary dict of the most recent beat
+        self._fx_loader = None  # remembers where the mixer's effect slots are
 
     # ---- talking to FL -------------------------------------------------
     def heartbeat(self, wait=3.0):
@@ -660,6 +663,387 @@ class Engine:
         return {"channel": label, "insert": insert, "insertName": res.get("trackName"),
                 "slot": slot + 1, "bands": [shown.get("Band %d" % n, "") for n in sorted(used)],
                 "warnings": warnings}
+
+    # ---- effects ------------------------------------------------------------
+    def _target_insert(self, hb, channel, insert, what):
+        """(insert number, label) from a channel (name or index, "master") or an insert."""
+        if insert is None and isinstance(channel, str) and channel.strip().lower() == "master" \
+                and not any(c["name"].strip().lower() == "master" for c in hb["channels"]):
+            insert = 0
+        if insert is not None:
+            if isinstance(insert, bool) or not isinstance(insert, int) or insert < 0:
+                raise SeekerError("insert is a mixer insert number: 0 = the master, 1-125.")
+            return insert, "Master" if insert == 0 else None
+        if channel is None:
+            raise SeekerError("%s needs a channel (rack index or name) or an insert." % what)
+        ch = self._find_channel(hb["channels"], channel)
+        if not ch.get("insert"):
+            raise SeekerError("%s plays straight into the master; route_channels gives it "
+                              "an insert first." % ch["name"])
+        return ch["insert"], ch["name"]
+
+    def _slots(self, insert):
+        res = self._apply({"cmd": "mixer", "track": insert, "slots": True})
+        return {s: name for s, name, _ in res.get("slots", [])}, res.get("trackName", "")
+
+    @_locked
+    def effects(self, search=""):
+        """The effects FL's plugin menu offers (its Plugin database), by name."""
+        names = fxmenu.plugins()
+        words = search.lower().split()
+        return [n for n in names if all(w in n.lower() for w in words)]
+
+    @_locked
+    def add_effect(self, plugin, channel=None, insert=None, slot=None):
+        """Load an effect into a mixer insert's slot, through FL's plugin menu.
+
+        plugin: a name from effects() (FL's Plugin database), e.g. "Fruity Reeverb 2".
+        slot: 1-10, which must be empty; default the first empty one."""
+        hb = self._need_fl()
+        insert, label = self._target_insert(hb, channel, insert, "add_effect")
+        plugin = self._effect_name(plugin)
+        used, track_name = self._slots(insert)
+        if slot is None:
+            free = [s for s in range(fxmenu.SLOTS) if s not in used]
+            if not free:
+                raise SeekerError("All %d slots of insert %d are full." % (fxmenu.SLOTS, insert))
+            slot = free[0] + 1
+        elif not 1 <= int(slot) <= fxmenu.SLOTS:
+            raise SeekerError("slot is 1-%d." % fxmenu.SLOTS)
+        elif int(slot) - 1 in used:
+            raise SeekerError("Slot %d of insert %d already holds %s." % (
+                slot, insert, used[int(slot) - 1]))
+        slot = int(slot)
+        got, closed = self._in_mixer(insert, lambda loader: loader.load(
+            insert, plugin, slot, fxmenu.expected()))
+        return {"insert": insert, "insertName": track_name, "channel": label,
+                "slot": slot, "plugin": got, "editorClosed": closed}
+
+    def _in_mixer(self, insert, action):
+        """Run `action(loader)` with insert selected in FL's mixer and FL in front.
+        Plugin windows that open meanwhile are closed again. Returns (result, closed)."""
+        self._apply({"cmd": "mixer", "track": insert, "select": True})
+        before = self._song(show=[0]).get("visible", [])
+        try:
+            with fxmenu.MixerScreen() as screen:
+                if not screen.find():
+                    raise SeekerError("FL's mixer window isn't open (F9 opens it).")
+                screen.forward()
+                if self._fx_loader is None or self._fx_loader.screen.hwnd != screen.hwnd:
+                    self._fx_loader = fxmenu.Loader(screen, self._song,
+                                                    lambda i: self._slots(i)[0])
+                self._fx_loader.screen = screen
+                self._fx_loader.editors = screen.editors()
+                got = action(self._fx_loader)
+                time.sleep(0.3)         # a plugin's window opens a moment after it loads
+                closed = screen.close_new(self._fx_loader.editors) > 0
+        except fxmenu.MenuError as e:
+            raise SeekerError(str(e))
+        finally:
+            if 0 not in before:
+                self._song(hide=[0])
+        return got, closed
+
+    def _effect_name(self, plugin):
+        names = fxmenu.plugins()
+        match = [n for n in names if n.lower() == str(plugin).strip().lower()]
+        if not match:
+            near = [n for n in names if all(w in n.lower() for w in str(plugin).lower().split())]
+            raise SeekerError("No effect %r in FL's Plugin database.%s" % (
+                plugin, " Did you mean: %s?" % ", ".join(near[:8]) if near else
+                " effects() lists them."))
+        return match[0]
+
+    @_locked
+    def remove_effect(self, slot, channel=None, insert=None):
+        """Delete an effect from a mixer insert. slot: its number (1-10) or its name."""
+        hb = self._need_fl()
+        insert, label = self._target_insert(hb, channel, insert, "remove_effect")
+        s, plugin, track_name = self._fx_slot(insert, slot)
+        self._in_mixer(insert, lambda loader: loader.remove(insert, s + 1))
+        return {"insert": insert, "insertName": track_name, "channel": label,
+                "slot": s + 1, "removed": plugin}
+
+    @_locked
+    def replace_effect(self, slot, plugin, channel=None, insert=None):
+        """Swap an effect for another in the same slot (the chain's order is kept).
+        slot: its number (1-10) or the current plugin's name."""
+        hb = self._need_fl()
+        insert, label = self._target_insert(hb, channel, insert, "replace_effect")
+        plugin = self._effect_name(plugin)
+        s, old, track_name = self._fx_slot(insert, slot)
+        got, closed = self._in_mixer(insert, lambda loader: loader.replace(
+            insert, s + 1, plugin, fxmenu.expected()))
+        return {"insert": insert, "insertName": track_name, "channel": label, "slot": s + 1,
+                "replaced": old, "plugin": got, "editorClosed": closed}
+
+    # How hard a sidechain ducks: Fruity Limiter's compressor, values read back live
+    # (threshold 0.2 = -22 dB, ratio 0.8 = 4.6:1, attack 0.05 = 0.73 ms,
+    # release 0.55 = 118 ms).
+    DUCK = {"light": {"Comp threshold": 0.3, "Comp ratio": 0.7},
+            "medium": {"Comp threshold": 0.2, "Comp ratio": 0.8},
+            "heavy": {"Comp threshold": 0.1, "Comp ratio": 0.9}}
+    DUCK_SHAPE = {"Comp attack time": 0.05, "Comp release time": 0.55, "Comp knee": 0.6}
+
+    @_locked
+    def sidechain(self, channel, by, depth="medium", release=None):
+        """Duck `channel` (e.g. the 808) whenever `by` (e.g. the Kick) hits.
+
+        A route from by's insert at level 0 (FL's own "Sidechain to this track":
+        no audio, only the key), a Fruity Limiter on channel's insert (the one there,
+        else a new one at the end of the chain) keyed from it, and its compressor set.
+        depth: light, medium or heavy. release: 0-1 on the Limiter's scale (0.55 = 118 ms)."""
+        hb = self._need_fl()
+        target, label = self._target_insert(hb, channel, None, "sidechain")
+        source, src_label = self._target_insert(hb, by, None, "sidechain")
+        if source == target:
+            raise SeekerError("A channel can't duck itself.")
+        if str(depth).lower() not in self.DUCK:
+            raise SeekerError("depth is light, medium or heavy.")
+        self._apply({"cmd": "mixer", "sends": [[source, target, 0.0, True]]})
+        into = self._apply({"cmd": "mixer", "routesInto": target}).get("routesInto", [])
+        sources = sorted(r[0] for r in into)
+        if source not in sources:
+            raise SeekerError("FL didn't make the sidechain route from %s to %s." %
+                              (src_label, label))
+        number = sources.index(source) + 1      # FL numbers a track's inputs in order
+        used, _ = self._slots(target)
+        slot = next((s for s, n in sorted(used.items())
+                     if n.replace(" ", "").lower() == "fruitylimiter"), None)
+        added = slot is None
+        if added:
+            slot = self.add_effect("Fruity Limiter", insert=target)["slot"] - 1
+        self._in_mixer(target, lambda loader: loader.set_sidechain(slot + 1, number))
+        params = dict(self.DUCK[str(depth).lower()], **self.DUCK_SHAPE)
+        if release is not None:
+            params["Comp release time"] = float(release)
+        done = self.set_fx(slot + 1, params, insert=target)
+        return {"channel": label, "insert": target, "by": src_label, "from": source,
+                "sidechainInput": number, "slot": slot + 1, "limiterAdded": added,
+                "set": done["set"], "warnings": done["warnings"]}
+
+    def _fx_slot(self, insert, slot):
+        """Slot index (0-9) on an insert from a slot number (1-10) or a plugin name."""
+        used, track_name = self._slots(insert)
+        if isinstance(slot, int) and not isinstance(slot, bool):
+            if slot - 1 not in used:
+                raise SeekerError("Slot %d of insert %d (%s) is empty." % (slot, insert, track_name))
+            return slot - 1, used[slot - 1], track_name
+        want = str(slot or "").strip().lower()
+        hits = [(s, n) for s, n in sorted(used.items()) if want and want in n.lower()]
+        if not hits:
+            raise SeekerError("No effect %r on insert %d (%s); it holds: %s." % (
+                slot, insert, track_name, ", ".join(used.values()) or "nothing"))
+        return hits[0][0], hits[0][1], track_name
+
+    @_locked
+    def fx_params(self, slot, channel=None, insert=None, search="", limit=60):
+        """An effect's parameters on a channel's insert: index, name, value 0-1, text."""
+        hb = self._need_fl()
+        insert, label = self._target_insert(hb, channel, insert, "fx_params")
+        s, plugin, track_name = self._fx_slot(insert, slot)
+        res = self._apply({"cmd": "mixer", "track": insert,
+                           "params": [s, str(search or ""), int(limit)]})
+        return {"insert": insert, "insertName": track_name, "slot": s + 1, "plugin": plugin,
+                "params": [r for r in res.get("params", []) if not str(r[1]).startswith("MIDI CC #")],
+                "warnings": res.get("warnings", [])}
+
+    @_locked
+    def set_fx(self, slot, params, channel=None, insert=None):
+        """Set an effect's parameters: {name or index: value 0-1}. Returns each one as
+        the plugin then shows it (FL hands a VST's new value back one request late,
+        so the values are sent twice and the second answer is reported)."""
+        hb = self._need_fl()
+        insert, label = self._target_insert(hb, channel, insert, "set_fx")
+        s, plugin, track_name = self._fx_slot(insert, slot)
+        if not isinstance(params, dict) or not params:
+            raise SeekerError("params is {parameter name or index: value 0-1}.")
+        rows = []
+        for key, value in params.items():
+            k = int(key) if isinstance(key, int) or str(key).isdigit() else str(key)
+            try:
+                rows.append([s, k, max(0.0, min(1.0, float(value)))])
+            except (TypeError, ValueError):
+                raise SeekerError("%s: value must be a number from 0 to 1." % key)
+        first = self._apply({"cmd": "mixer", "track": insert, "set": rows})
+        back = self._apply({"cmd": "mixer", "track": insert, "set": rows}) if first.get("set") \
+            else first
+        return {"insert": insert, "insertName": track_name, "channel": label, "slot": s + 1,
+                "plugin": plugin, "set": [r[1:] for r in back.get("set", [])],
+                "warnings": back.get("warnings", [])}
+
+    @_locked
+    def send(self, bus, channels=None, inserts=None, level=None, on=True, color="#5A5A6A"):
+        """Send channels' inserts to an FX bus (a reverb or delay return), keeping
+        their route to the master.
+
+        bus: an insert number, or a name: an insert already called that, else the
+        first free insert (default name, nobody routed to it), which gets the name.
+        level: the send knob, 0-1 (FL's own scale; None keeps it).
+        on: False takes the sends away again."""
+        hb = self._need_fl()
+        rack = hb["channels"]
+        sources = []
+        for c in channels or []:
+            ch = self._find_channel(rack, c)
+            if not ch.get("insert"):
+                raise SeekerError("%s plays straight into the master; route_channels gives it "
+                                  "an insert first." % ch["name"])
+            sources.append((ch["insert"], ch["name"]))
+        for t in inserts or []:
+            sources.append((int(t), None))
+        if not sources:
+            raise SeekerError("send needs channels (names or indexes) or inserts.")
+        res = self._ask({"cmd": "mixer", "names": self.MIXER_INSERTS}, timeout=4.0)
+        names = (res or {}).get("names") or []
+        made = False
+        if isinstance(bus, int) and not isinstance(bus, bool):
+            target = bus
+        elif str(bus).strip().isdigit():
+            target = int(str(bus).strip())
+        else:
+            want = str(bus).strip()
+            target = next((t for t, n in enumerate(names, 1)
+                           if n.strip().lower() == want.lower()), None)
+            if target is None:
+                used = {c.get("insert") for c in rack} | {s for s, _ in sources}
+                target = next((t for t, n in enumerate(names, 1)
+                               if n.strip() == "Insert %d" % t and t not in used), None)
+                if target is None:
+                    raise SeekerError("No free mixer insert for the %s bus." % want)
+                change = self._channel_change(None, color, None, None)
+                self._apply(dict({"cmd": "mixer", "track": target, "name": want},
+                                 **({"color": change["color"]} if "color" in change else {})))
+                made = True
+        if target in [s for s, _ in sources]:
+            raise SeekerError("An insert can't send to itself (insert %d)." % target)
+        out = self._apply({"cmd": "mixer", "sends": [[s, target, level, bool(on)]
+                                                      for s, _ in sources]})
+        back = {r[0]: r for r in out.get("sends", [])}
+        rows = [{"from": label or "Insert %d" % s, "insert": s, "on": back.get(s, [0, 0, False])[2],
+                 "level": back.get(s, [0, 0, False, None])[3]} for s, label in sources]
+        name = names[target - 1] if 0 < target <= len(names) and not made else str(bus)
+        return {"bus": target, "busName": name, "created": made, "sends": rows,
+                "warnings": out.get("warnings", [])}
+
+    # ---- the whole mix -------------------------------------------------------
+    def _has_effect(self, insert, plugin):
+        """Slot number (1-10) of `plugin` on an insert, or None."""
+        used, _ = self._slots(insert)
+        return next((s + 1 for s, n in sorted(used.items())
+                     if mixplan.same_plugin(n, plugin)), None)
+
+    def _ensure_effect(self, insert, plugin, params):
+        """`plugin` on the insert (the one there, else a new one), set to `params`."""
+        slot = self._has_effect(insert, plugin)
+        added = slot is None
+        if added:
+            slot = self.add_effect(plugin, insert=insert)["slot"]
+        if params:
+            self.set_fx(slot, params, insert=insert)
+        return slot, added
+
+    @_locked
+    def mix(self, genre, eq=True, fx=True, master=True, dry_run=False):
+        """Set up the mixer for a genre, whatever is on the inserts already:
+        every channel on its own insert with CFilteR-01 (added where missing), the
+        genre's EQ, insert effects (clipping, saturation, CF-76 / CF-2A compression),
+        reverb and echo buses with sends, sidechains (the 808 ducking under the kick),
+        and the master (CFilteR-01, a gentle EQ, a limiter). Effects already there are
+        reused, never removed. dry_run: only say what it would do."""
+        hb = self._need_fl()
+        key = resolve_genre(genre)
+        if key is None:
+            raise SeekerError("mix needs a genre from list_genres (the plan suits the genre).")
+        plan = mixplan.plan_for(key)
+        rack = hb["channels"]
+        rolemap, _ = fit_rack(rack, key)
+        roles = {ch["index"]: role for role, ch in rolemap.items() if ch}
+        chans = []
+        for c in rack:
+            if c["name"].strip().lower() == "sampler" and not c.get("insert") \
+                    and c["index"] not in roles:
+                continue            # FL's own empty first channel
+            chans.append(dict(c, kind=mixplan.kind_of(c["name"], roles.get(c["index"]))))
+        out = {"genre": GENRES[key]["name"], "family": mixplan.family_of(key),
+               "channels": [{"channel": c["name"], "kind": c["kind"], "insert": c.get("insert")}
+                            for c in chans], "done": [], "problems": []}
+        sends = []
+        for bus, ((plugin, params), levels) in plan["buses"].items():
+            members = [(c, levels[c["kind"]]) for c in chans if c["kind"] in levels]
+            if members:
+                sends.append((bus, plugin, params, members))
+        chains = []
+        for (target, source, depth) in plan["sidechain"]:
+            src = next((c for c in chans if c["kind"] == source), None)
+            for c in chans:
+                if src and c["kind"] == target and c is not src:
+                    chains.append((c, src, depth))
+        if dry_run:
+            out["plan"] = {
+                "inserts": {c["name"]: ["CFilteR-01"] + [p for p, _ in plan["inserts"].get(
+                    c["kind"], [])] for c in chans},
+                "buses": {bus: {"effect": plugin, "sends": {c["name"]: lvl for c, lvl in m}}
+                          for bus, plugin, params, m in sends},
+                "sidechain": ["%s ducks under %s (%s)" % (c["name"], s["name"], d)
+                              for c, s, d in chains],
+                "master": ["CFilteR-01"] + [p for p, _ in plan["master"]] if master else []}
+            return out
+
+        def step(label, call):
+            try:
+                result = call()
+                out["done"].append(label)
+                return result
+            except SeekerError as e:
+                out["problems"].append("%s: %s" % (label, e))
+                return None
+
+        unrouted = [c for c in chans if not c.get("insert")]
+        if unrouted:
+            routed = step("route %d channels" % len(unrouted),
+                          lambda: self.route_channels([c["index"] for c in unrouted]))
+            got = {r["index"]: r["insert"] for r in (routed or {}).get("routed", [])}
+            for c in chans:
+                c["insert"] = c.get("insert") or got.get(c["index"])
+        chans = [c for c in chans if c.get("insert")]
+        for c in chans:
+            if self._has_effect(c["insert"], CFILTER) is None:
+                step("CFilteR-01 on %s" % c["name"],
+                     lambda c=c: self.add_effect(CFILTER, insert=c["insert"]))
+        if eq:
+            done = step("EQ", lambda: self.mix_eq(key))
+            out["problems"] += (done or {}).get("problems", [])
+            for c in chans:         # the parts no beat role covers: by kind
+                bands = mixplan.KIND_EQ.get(c["kind"])
+                if bands and c["index"] not in roles:
+                    step("EQ on %s" % c["name"], lambda c=c, b=bands: self.eq(c["index"], b))
+        if fx:
+            for c in chans:
+                for plugin, params in plan["inserts"].get(c["kind"], []):
+                    step("%s on %s" % (plugin, c["name"]),
+                         lambda c=c, p=plugin, v=params: self._ensure_effect(c["insert"], p, v))
+            for bus, plugin, params, members in sends:
+                made = None
+                for level in sorted({lvl for _, lvl in members}, reverse=True):
+                    names = [c["index"] for c, lvl in members if lvl == level]
+                    made = step("send to %s" % bus, lambda n=names, l=level:
+                                self.send(bus, channels=n, level=l)) or made
+                if made:
+                    step("%s on the %s bus" % (plugin, bus),
+                         lambda b=made["bus"], p=plugin, v=params:
+                         self._ensure_effect(b, p, v))
+            for c, src, depth in chains:
+                step("%s ducks under %s" % (c["name"], src["name"]),
+                     lambda c=c, s=src, d=depth: self.sidechain(c["index"], s["index"], d))
+        if master:
+            if self._has_effect(0, CFILTER) is None:
+                step("CFilteR-01 on the master", lambda: self.add_effect(CFILTER, insert=0))
+            step("master EQ", lambda: self.eq(None, mixplan.MASTER_EQ, insert=0))
+            for plugin, params in plan["master"]:
+                step("%s on the master" % plugin,
+                     lambda p=plugin, v=params: self._ensure_effect(0, p, v))
+        return out
 
     # ---- mixer routing ------------------------------------------------------
     MIXER_INSERTS = 125     # FL 2026: inserts 1-125 (0 is the master)

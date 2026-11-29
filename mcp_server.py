@@ -272,6 +272,138 @@ def eq(bands: list[dict], channel: int | str | None = None, clear: bool = True,
 
 
 @mcp.tool()
+def effects(search: str = "") -> dict:
+    """The mixer effects add_effect can load: FL's Plugin database (Documents/
+    Image-Line/FL Studio/Presets/Plugin database/Effects), by name. search: words
+    that must all appear, e.g. "reeverb", "delay", "cf-"."""
+    try:
+        names = engine.effects(search)
+        return {"ok": True, "total": len(names), "effects": names}
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def add_effect(plugin: str, channel: int | str | None = None, insert: int | None = None,
+               slot: int | None = None) -> dict:
+    """Load an effect into a mixer insert: a channel's (rack index or name,
+    "master" for the master) or any insert by number (a bus).
+
+    plugin: a name from `effects`, e.g. "Fruity Reeverb 2", "Fruity Fast Dist",
+      "CF-76". slot: 1-10, must be empty; default the first empty one.
+
+    FL's script API can't load effects, so this clicks the plugin into the slot:
+    FL comes to the front and the mouse moves for a moment (about 10 s the first
+    time, while the slot list is measured; then 1-2 s). The plugin's window is
+    closed again. Returns what FL's script reports in the slot afterwards.
+    There's no undo from here: the user removes an effect in FL."""
+    try:
+        return dict(ok=True, **engine.add_effect(plugin, channel, insert, slot))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def remove_effect(slot: int | str, channel: int | str | None = None,
+                  insert: int | None = None) -> dict:
+    """Delete an effect from a mixer insert. slot: its number (1-10) or the
+    plugin's name ("Limiter"). Clicked through the slot's menu (Delete...,
+    confirmed): FL comes to the front for a moment. There's no undo from here."""
+    try:
+        return dict(ok=True, **engine.remove_effect(slot, channel, insert))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def replace_effect(slot: int | str, plugin: str, channel: int | str | None = None,
+                   insert: int | None = None) -> dict:
+    """Swap an effect for another in the same slot, so the chain keeps its order.
+    slot: its number (1-10) or the current plugin's name; plugin: from `effects`."""
+    try:
+        return dict(ok=True, **engine.replace_effect(slot, plugin, channel, insert))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def sidechain(channel: int | str, by: int | str, depth: str = "medium",
+              release: float | None = None) -> dict:
+    """Duck `channel` whenever `by` hits: "sidechain the 808 to the kick" ->
+    channel="808", by="Kick". Makes FL's sidechain route (no audio), puts a
+    Fruity Limiter on channel's insert (or uses the one there), sets its
+    SIDECHAIN input in its window (FL comes to the front) and its compressor.
+    depth: light, medium or heavy. release: 0-1 (0.55 = 118 ms)."""
+    try:
+        return dict(ok=True, **engine.sidechain(channel, by, depth, release))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def mix(genre: str, eq: bool = True, fx: bool = True, master: bool = True,
+        dry_run: bool = False) -> dict:
+    """Mix the project for a genre, whatever is on the inserts already: every
+    channel on its own insert with CFilteR-01 (added where missing), the genre's
+    EQ (eq=false keeps EQ already set by hand), insert effects (soft clipping,
+    808 saturation, CF-76 / CF-2A compression), reverb and echo buses with sends,
+    sidechains (the bass ducking under the kick in trap and dance), and the
+    master (CFilteR-01, a gentle EQ, a limiter).
+
+    Channels are recognised by name (Kick, 808, Piano, Violins, Brass, Choir,
+    Crash...), so hand-written pieces get mixed too. Effects already on an insert
+    are reused, never removed. dry_run=true returns the plan only. FL comes to the
+    front while effects are clicked in: a minute or two on a fresh project.
+    Returns what was done and any `problems`."""
+    try:
+        return dict(ok=True, **engine.mix(genre, eq, fx, master, dry_run))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def fx_params(slot: int | str, channel: int | str | None = None, insert: int | None = None,
+              search: str = "", limit: int = 60) -> dict:
+    """An effect's parameters: [index, name, value 0-1, text as the plugin shows it].
+    slot: its slot number (1-10) or the plugin's name ("Reeverb")."""
+    try:
+        return dict(ok=True, **engine.fx_params(slot, channel, insert, search, limit))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def set_fx(slot: int | str, params: dict, channel: int | str | None = None,
+           insert: int | None = None) -> dict:
+    """Set an effect's parameters on a mixer insert. params: {name or index:
+    value 0-1}, names from fx_params (an exact name, or the only one containing
+    it). Returns each as the plugin now shows it ("1.20 sec", "-6.0 dB"). Values
+    are 0-1 because every plugin scales its own: read the text back, adjust."""
+    try:
+        return dict(ok=True, **engine.set_fx(slot, params, channel, insert))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def send(bus: int | str, channels: list[int | str] | None = None,
+         inserts: list[int] | None = None, level: float | None = None,
+         on: bool = True) -> dict:
+    """Send channels to an FX bus (a shared reverb or delay), keeping their route
+    to the master: the usual way to give several parts one space.
+
+    bus: an insert number, or a name ("Reverb"): an insert of that name, else a
+      free insert, which is named so. Load the bus's effect with add_effect
+      (insert=bus) and set it fully wet with set_fx.
+    channels: rack indexes or names; inserts: insert numbers.
+    level: the send knob 0-1 (FL's scale, read back). on: false removes the sends."""
+    try:
+        return dict(ok=True, **engine.send(bus, channels, inserts, level, on))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
 def mix_eq(genre: str, clear: bool = True) -> dict:
     """Give every part in the rack the genre's starting EQ, on CFilteR-01 on each
     channel's mixer insert: a low cut under each part, and the genre's own cuts
