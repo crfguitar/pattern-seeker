@@ -11,11 +11,12 @@ status display that refreshes while a beat is being written.
 """
 
 import functools
+import re
 import random
 import threading
 import time
 
-from seeker import ballad, eq, fxmenu, kits, link, mixplan, pianoroll, playlist, sounds
+from seeker import ballad, eq, fxmenu, kits, link, mixplan, pianoroll, playlist, rack, sounds
 from seeker.generator import (CYCLE, KEYS, Seeker, add_passing, bass_pitches, chord_name, in_register,
                               chord_notes, pad_notes)
 from seeker.library import GENRES
@@ -507,20 +508,45 @@ class Engine:
         return {"total": len(found), "shown": min(limit, len(found)),
                 "sounds": [{"kind": it["kind"], "id": it["id"]} for it in found[:limit]]}
 
+    CUT_BASE = 1000     # cut groups of our own start here, clear of any the user set
+    HAT_CHOKE = 999     # closed and open hats share one: the closed hat chokes the open
+
+    @classmethod
+    def _cut_group(cls, cut, item, name, index):
+        """The cut group a new channel gets. None: a sample cuts itself (a group of
+        its own) and hats share the choke group; an instrument gets none written (FL
+        ticks Cut itself on new plugin channels itself, seen live on FLEX, and their
+        chords still sound). True: as for a sample. False / 0: none. A number:
+        that group."""
+        if cut is None:
+            cut = item["kind"] == "sample"
+        if cut is True:
+            low = (name or item.get("name") or "").lower()
+            if re.search(r"\bhats?\b|hi-?hat|\bhh\b", low):
+                return cls.HAT_CHOKE
+            return cls.CUT_BASE + index
+        return int(cut) if cut else None
+
     @_locked
     def add_channel(self, sound, name=None, color=None, volume=None, pan=None, show=False,
-                    route=True):
+                    route=True, cut=None):
         """Load an instrument or a sample into a NEW channel at the end of the rack.
 
         FL itself opens the file (see sounds.py); we watch the rack for the channel
         to appear, then name and colour it and close the plugin window it opened.
-        route: send it through its own mixer insert, named after it (route_channels)."""
+        route: send it through its own mixer insert, named after it (route_channels).
+        cut: "Cut itself" (see _cut_group). By default a sample's new note stops
+        its last one, so tails don't stack; closed and open hats choke each other."""
         hb = self._need_fl()
         change = self._channel_change(name, color, volume, pan)
         try:
             item = sounds.resolve(sound)
             before = [ch["name"] for ch in hb["channels"]]
-            sounds.open_in_fl(item, change.get("name"))
+            group = self._cut_group(cut, item, change.get("name"), len(before))
+            if group and item["kind"] != "sample":
+                raise SeekerError("A cut group can only be written for a sample channel; "
+                                  "set it on %s in FL (right-click > Cut itself)." % item["id"])
+            sounds.open_in_fl(item, change.get("name"), group)
         except sounds.SoundError as e:
             raise SeekerError(str(e))
         deadline, rack = time.time() + LOAD_TIMEOUT, None
@@ -552,7 +578,7 @@ class Engine:
         roles = {ch["index"]: role for role, ch in map_rack(rack_now).items()}
         out = {"channel": info["index"], "name": info["name"], "plugin": info.get("plugin", ""),
                "sound": item["id"], "kind": item["kind"], "role": roles.get(info["index"]),
-               "warnings": list(res.get("warnings") or [])}
+               "cutGroup": group, "warnings": list(res.get("warnings") or [])}
         if route:
             try:
                 done = self._route([dict(c, **info) if c["index"] == info["index"] else c
@@ -885,8 +911,19 @@ class Engine:
         first free insert (default name, nobody routed to it), which gets the name.
         level: the send knob, 0-1 (FL's own scale; None keeps it).
         on: False takes the sends away again."""
-        hb = self._need_fl()
-        rack = hb["channels"]
+        if not channels and not inserts:
+            raise SeekerError("send needs channels (names or indexes) or inserts.")
+        made = False
+        if isinstance(bus, int) and not isinstance(bus, bool):
+            target = bus
+        elif str(bus).strip().isdigit():
+            target = int(str(bus).strip())
+        else:
+            # named: that insert, else a free one, else a new one (the mixer grows)
+            target, made = self._bus(str(bus).strip(), color,
+                                     avoid=[int(t) for t in inserts or []])
+        # after the bus, since a new insert renumbers the last one
+        rack = self._need_fl()["channels"]
         sources = []
         for c in channels or []:
             ch = self._find_channel(rack, c)
@@ -896,29 +933,7 @@ class Engine:
             sources.append((ch["insert"], ch["name"]))
         for t in inserts or []:
             sources.append((int(t), None))
-        if not sources:
-            raise SeekerError("send needs channels (names or indexes) or inserts.")
-        res = self._ask({"cmd": "mixer", "names": self.MIXER_INSERTS}, timeout=4.0)
-        names = (res or {}).get("names") or []
-        made = False
-        if isinstance(bus, int) and not isinstance(bus, bool):
-            target = bus
-        elif str(bus).strip().isdigit():
-            target = int(str(bus).strip())
-        else:
-            want = str(bus).strip()
-            target = next((t for t, n in enumerate(names, 1)
-                           if n.strip().lower() == want.lower()), None)
-            if target is None:
-                used = {c.get("insert") for c in rack} | {s for s, _ in sources}
-                target = next((t for t, n in enumerate(names, 1)
-                               if n.strip() == "Insert %d" % t and t not in used), None)
-                if target is None:
-                    raise SeekerError("No free mixer insert for the %s bus." % want)
-                change = self._channel_change(None, color, None, None)
-                self._apply(dict({"cmd": "mixer", "track": target, "name": want},
-                                 **({"color": change["color"]} if "color" in change else {})))
-                made = True
+        names = self._insert_names()
         if target in [s for s, _ in sources]:
             raise SeekerError("An insert can't send to itself (insert %d)." % target)
         out = self._apply({"cmd": "mixer", "sends": [[s, target, level, bool(on)]
@@ -1259,6 +1274,49 @@ class Engine:
     # ---- mixer routing ------------------------------------------------------
     MIXER_INSERTS = 125     # FL 2026: inserts 1-125 (0 is the master)
 
+    _rack_screen = staticmethod(rack.rack_screen)      # tests swap in a fake
+
+    @_locked
+    def cut_itself(self, channels=None):
+        """Tick "Cut itself" on channels that already exist (right-click > Cut itself
+        in the channel rack, clicked by mouse: FL's API can't set a cut group).
+
+        channels: names or rack indexes. Default: every sample channel (FL shows no
+        plugin on them). An instrument is only done when named: cutting itself makes
+        FL ticks it on new plugin channels by itself anyway. A channel already ticked
+        is left alone, never switched off."""
+        hb = self._need_fl()
+        chans = hb["channels"]
+        if channels:
+            targets = [self._find_channel(chans, c) for c in channels]
+        else:
+            targets = [c for c in chans if not c.get("plugin")]
+        names = [c["name"] for c in chans]
+        twice = sorted({c["name"] for c in targets if names.count(c["name"]) > 1})
+        if twice:
+            raise SeekerError("More than one channel is called %s: the rack's hints can't "
+                              "tell them apart. Rename them first." % ", ".join(twice))
+        out = {"set": [], "already": [], "problems": [],
+               "skipped": [c["name"] for c in chans if c.get("plugin") and c not in targets]}
+        before = self._song(show=[1]).get("visible", [])
+        try:
+            with self._rack_screen() as screen:
+                if not screen.find():
+                    raise SeekerError("FL's channel rack isn't open (F6 opens it).")
+                screen.forward()
+                cutter = rack.Cutter(screen, self._song)
+                for c in targets:
+                    try:
+                        out[cutter.cut_itself(c["name"], names)].append(c["name"])
+                    except rack.RackError as e:
+                        out["problems"].append("%s: %s" % (c["name"], e))
+        except playlist.PlaylistError as e:
+            raise SeekerError(str(e))
+        finally:
+            if 1 not in before:
+                self._song(hide=[1])
+        return out
+
     @_locked
     def route_channels(self, channels=None, reroute=False):
         """Give channels their own mixer insert, named and coloured after the channel.
@@ -1278,13 +1336,14 @@ class Engine:
                                            for c in rack if c.get("insert")], "warnings": []}
         return self._route(rack, picked)
 
-    def _route(self, rack, picked):
+    def _route(self, rack, picked, grow=True):
         """Route rack channels `picked` (indexes) to free inserts.
 
         An insert is taken when a channel already plays through it or the user gave
         it a name. Each channel gets, in order of preference: a free-standing insert
         named like it (a template's labelled insert), insert N for rack index N, then
-        the lowest free insert."""
+        the lowest free insert. With none left, the mixer grows by as many as it
+        lacks (grow)."""
         res = self._ask({"cmd": "mixer", "names": self.MIXER_INSERTS}, timeout=4.0)
         if res is None or "names" not in res:
             raise SeekerError("FL Studio didn't list its mixer inserts (reload the Pattern "
@@ -1313,13 +1372,23 @@ class Engine:
                 spots[i] = i
                 taken.add(i)
         # 3: the lowest free insert
+        short = 0
         for i in picked:
             if i not in spots:
                 spot = next((t for t in range(1, len(names) + 1) if free(t)), None)
                 if spot is None:
-                    raise SeekerError("Every mixer insert is in use or named.")
+                    short += 1
+                    continue
                 spots[i] = spot
                 taken.add(spot)
+        if short:
+            # FL 2026's mixer is as long as the project made it: grow it (Mixer
+            # options > Insert one) and plan again, since new inserts renumber the last
+            if not grow:
+                raise SeekerError("Every mixer insert is in use or named.")
+            for _ in range(short):
+                self._new_insert()
+            return self._route(self._need_fl()["channels"], picked, grow=False)
         routes, out = [], []
         for i in picked:
             ch = by_index[i]

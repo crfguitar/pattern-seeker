@@ -28,6 +28,7 @@ from seeker import link, pianoroll
 SAMPLE_EXT = (".wav", ".mp3", ".ogg", ".flac", ".aif", ".aiff", ".wv")
 PLUGIN_TYPES = ("Fruity", "VST3", "VST", "CLAP")    # the one kept when a plugin has several
 SAMPLE_NAME_EVENT = 196     # FLP event: a sampler's sample file
+CUT_GROUP_EVENT = 132       # FLP event: the channel's cut group, (cut, cut by) as two words
 CHANNEL_NAME_EVENT = 192
 _cache = {}
 
@@ -305,8 +306,12 @@ def _varint(n):
             return bytes(out)
 
 
-def sampler_bytes(template, sample_path, name):
+def sampler_bytes(template, sample_path, name, cut=None):
     """`template` (FL's default sampler preset) with a name and a sample put in.
+
+    cut: a cut group number. The channel cuts that group and is cut by it, so with
+    a group of its own a new note stops the last one ("Cut itself" in FL): tails
+    don't pile up on each other. Channels sharing a group choke each other.
 
     The template is in FL's old text format, where strings are ANSI: a path or
     name that Windows' ANSI code page cannot spell raises SoundError."""
@@ -318,6 +323,12 @@ def sampler_bytes(template, sample_path, name):
                          "PC's ANSI code page. Rename the file." % sample_path)
     header, events = _events(template)
     events = [(i, v) for i, v in events if i != SAMPLE_NAME_EVENT]
+    if cut:
+        group = struct.pack("<HH", int(cut), int(cut))
+        if any(i == CUT_GROUP_EVENT for i, _ in events):
+            events = [(i, group if i == CUT_GROUP_EVENT else v) for i, v in events]
+        else:
+            events.append((CUT_GROUP_EVENT, group))
     body = bytearray()
     placed = False
     for ident, value in events:
@@ -332,14 +343,14 @@ def sampler_bytes(template, sample_path, name):
     return header + b"FLdt" + struct.pack("<I", len(body)) + bytes(body)
 
 
-def sampler_preset(sample_path, name):
+def sampler_preset(sample_path, name, cut=None):
     """Write the preset that loads `sample_path` into a sampler; returns its path."""
     fl = fl_folder()
     template = os.path.join(fl or "", "Data", "Patches", "Channel presets", "Sampler",
                             "Default.fst")
     try:
         with open(template, "rb") as fh:
-            data = sampler_bytes(fh.read(), sample_path, name)
+            data = sampler_bytes(fh.read(), sample_path, name, cut)
     except (OSError, ValueError, IndexError, struct.error):
         raise SoundError("Couldn't read FL's default sampler preset (%s)." % template)
     folder = os.path.join(link.ROOT, "load")
@@ -351,8 +362,9 @@ def sampler_preset(sample_path, name):
     return dest
 
 
-def open_in_fl(item, name=None):
-    """Hand a catalog item to the running FL, which opens it in a new channel."""
+def open_in_fl(item, name=None, cut=None):
+    """Hand a catalog item to the running FL, which opens it in a new channel.
+    cut: the sampler's cut group (samples only)."""
     exe = pianoroll.fl_exe()
     if not exe:
         raise SoundError("Couldn't find the running FL Studio program.")
@@ -360,7 +372,7 @@ def open_in_fl(item, name=None):
     if item.get("flex"):
         path = flex_preset(*item["flex"])
     elif item["kind"] == "sample":
-        path = sampler_preset(path, name or item["name"])
+        path = sampler_preset(path, name or item["name"], cut)
     # stdout is the MCP channel: the child must not inherit it.
     subprocess.Popen([exe, path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, close_fds=True)

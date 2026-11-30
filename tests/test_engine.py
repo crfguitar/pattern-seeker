@@ -288,6 +288,7 @@ class FakeSounds:
 
     def __init__(self, rack):
         self.rack, self.opened, self.answers = rack, [], True
+        self.cuts = []      # the cut group each opened channel was given
 
     def search(self, text="", kind="all"):
         return real_sounds.search(text, kind, self.ITEMS)
@@ -295,8 +296,9 @@ class FakeSounds:
     def resolve(self, sound):
         return real_sounds.resolve(sound, self.ITEMS)
 
-    def open_in_fl(self, item, name=None):
+    def open_in_fl(self, item, name=None, cut=None):
         self.opened.append((item["id"], name))
+        self.cuts.append(cut)
         if not self.answers:
             return
         index = len(self.rack.names)
@@ -346,6 +348,24 @@ class ChannelsTest(SoundsFixture):
         beat = self.engine.new_beat("house", chords=False, pad=False, bass=False)
         self.assertEqual(beat["written"]["kick"], "Kick")
         self.assertTrue(self.lit(2))
+
+    def test_samples_cut_themselves_and_hats_choke_each_other(self):
+        self.rack.names[:] = ["Snare", "Pad"]
+        kick = self.engine.add_channel("Drums/Kicks/909 Kick", name="Kick")
+        hat = self.engine.add_channel("Drums/Kicks/909 Kick", name="Hat")
+        open_hat = self.engine.add_channel("Drums/Kicks/909 Kick", name="Open hat")
+        pad = self.engine.add_channel("flex", name="Strings")
+        self.assertEqual(self.sounds.cuts, [Engine.CUT_BASE + 2, Engine.HAT_CHOKE,
+                                            Engine.HAT_CHOKE, None])
+        self.assertEqual((kick["cutGroup"], pad["cutGroup"]), (Engine.CUT_BASE + 2, None))
+        self.assertEqual(hat["cutGroup"], open_hat["cutGroup"])
+        # asked for: none on a sample, a shared group, but never on an instrument
+        self.assertIsNone(self.engine.add_channel("Drums/Kicks/909 Kick", name="Crash",
+                                                  cut=False)["cutGroup"])
+        self.assertEqual(self.engine.add_channel("Drums/Kicks/909 Kick", name="Chop",
+                                                 cut=7)["cutGroup"], 7)
+        with self.assertRaises(SeekerError):
+            self.engine.add_channel("flex", name="Organ", cut=True)
 
     def test_add_channel_explains_what_went_wrong(self):
         with self.assertRaises(SeekerError) as ctx:
@@ -840,6 +860,15 @@ class SoundsTest(unittest.TestCase):
         self.assertEqual(dict(events)[192], b"Kick\0")
         self.assertEqual(dict(events)[196], path.encode() + b"\0")
         self.assertEqual(dict(events)[215], bytes([9, 9, 9]))
+        self.assertNotIn(132, dict(events))
+        # "Cut itself": the cut group event, cut and cut-by the same group
+        header, events = sounds._events(sounds.sampler_bytes(template, path, "Kick", cut=1003))
+        self.assertEqual(dict(events)[132], (1003).to_bytes(2, "little") * 2)
+        full = body + bytes([132, 0, 0, 0, 0])                # FL's own default carries one
+        template2 = (b"FLhd" + (6).to_bytes(4, "little") + bytes(6)
+                     + b"FLdt" + len(full).to_bytes(4, "little") + full)
+        header, events = sounds._events(sounds.sampler_bytes(template2, path, "Kick", cut=999))
+        self.assertEqual([v for i, v in events if i == 132], [(999).to_bytes(2, "little") * 2])
         with self.assertRaises(sounds.SoundError):
             sounds.sampler_bytes(template, "C:\\\u4e2d.wav", "Kick")
 
@@ -868,7 +897,7 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(names, {"list_genres", "fl_status", "new_beat", "write_part", "back",
                                  "new_song", "arrange", "write_song",
                                  "list_sounds", "add_channel", "channel_params",
-                                 "set_channel", "build_rack", "route_channels", "eq",
+                                 "set_channel", "build_rack", "route_channels", "cut_itself", "eq",
                                  "mix_eq", "new_ballad", "effects", "add_effect",
                                  "fx_params", "set_fx", "send", "remove_effect",
                                  "replace_effect", "sidechain", "mix", "drum_bus"})

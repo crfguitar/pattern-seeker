@@ -338,6 +338,24 @@ class FakeRack:
         self.song_pos = 0
         self.sends = {}         # (from insert, to insert) -> level; every insert also
         #                         feeds the master unless (n, 0) is set to None
+        self.track_count = 127  # the master, the inserts and one past the last
+
+    def insert_track(self, at):
+        """Mixer options > Insert one: a new insert at `at`; every track from there
+        on moves up one, and its name, routes, sends and effects go with it."""
+        def up(t):
+            return t + 1 if t >= at else t
+        def remap(table, key):          # in place: the fake API holds these dicts
+            moved = {key(k): v for k, v in table.items()}
+            table.clear()
+            table.update(moved)
+        remap(self.inserts, lambda c: c)
+        self.inserts.update({c: up(t) for c, t in self.inserts.items()})
+        for table in (self.insert_names, self.insert_colors, self.levels):
+            remap(table, up)
+        remap(self.sends, lambda ab: (up(ab[0]), up(ab[1]) if ab[1] else ab[1]))
+        remap(self.fx, lambda ts: (up(ts[0]), ts[1]))
+        self.track_count += 1
 
 
 def _fx_value(fx, name, default):
@@ -493,7 +511,7 @@ def load_script(rack):
         findFirstNextEmptyPat=new_pattern)
     mod("playlist", trackCount=lambda: 500, getTrackName=lambda i: "Track %d" % i,
         selectTool=lambda i: setattr(rack, "tool", i))
-    mod("mixer", getCurrentTempo=lambda: rack.tempo * 1000, trackCount=lambda: 127,
+    mod("mixer", getCurrentTempo=lambda: rack.tempo * 1000, trackCount=lambda: rack.track_count,
         getTrackName=lambda t: rack.insert_names.get(t, "Master" if t == 0 else "Insert %d" % t),
         setTrackName=rack.insert_names.__setitem__,
         setTrackColor=rack.insert_colors.__setitem__,

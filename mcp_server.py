@@ -199,7 +199,7 @@ def list_sounds(search: str = "", kind: str = "all", limit: int = 40) -> dict:
 @mcp.tool()
 def add_channel(sound: str, name: str | None = None, color: str | None = None,
                 volume: float | None = None, pan: float | None = None,
-                show: bool = False, route: bool = True) -> dict:
+                show: bool = False, route: bool = True, cut: bool | int | None = None) -> dict:
     """Add a new channel to FL's rack with an instrument or a sample loaded in it.
 
     sound: an id or name from list_sounds ("FLEX", "Drums/Kicks/909 Kick"), or the
@@ -210,6 +210,10 @@ def add_channel(sound: str, name: str | None = None, color: str | None = None,
     show: leave the plugin's window open (it is closed by default).
     route: send the channel through its own mixer insert, named and coloured
       after it (see route_channels). On by default.
+    cut: FL's "Cut itself", so a new note stops the last one and tails don't pile
+      up. Default: on for samples (closed and open hats share a group, so the
+      closed hat chokes the open one). Instruments get nothing written: FL ticks
+      Cut itself on new plugin channels itself. false turns it off; a number puts the channel in that cut group.
 
     FL Studio comes to the front while it loads. The channel goes at the end of
     the rack; returns its index, its mixer insert and the role new_beat will give
@@ -217,7 +221,26 @@ def add_channel(sound: str, name: str | None = None, color: str | None = None,
     Delete)."""
     try:
         return dict(ok=True, **engine.add_channel(sound, name, color, volume, pan, show,
-                                                  route))
+                                                  route, cut))
+    except SeekerError as e:
+        return _fail(e)
+
+
+@mcp.tool()
+def cut_itself(channels: list[int | str] | None = None) -> dict:
+    """Tick FL's "Cut itself" on channels already in the rack, so a new note stops
+    the last one and tails don't pile up (new sample channels get it when they are
+    added). FL's API can't set it, so the channel rack is clicked: right-click the
+    channel's button > Cut itself, checked by reading the menu.
+
+    channels: names or rack indexes. Default: every sample channel. Instruments
+    only when named (FL ticks it on new plugin channels by itself).
+    A channel already ticked is left as it is.
+
+    FL comes to the front and the mouse moves, about a second per channel.
+    Returns which were set, already set, skipped (instruments) and any problems."""
+    try:
+        return dict(ok=True, **engine.cut_itself(channels))
     except SeekerError as e:
         return _fail(e)
 
