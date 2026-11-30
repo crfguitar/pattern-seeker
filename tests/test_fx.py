@@ -243,6 +243,8 @@ class FakeMixer:
             i = self.options_drawn.row_at(x - box[0], y - box[1])
             if i is not None:
                 self.options_clicked.append(OPTIONS_MENU[i][1])
+                if OPTIONS_MENU[i][1] == "Insert one":
+                    self.fl.insert_track(self.fl.mixer_selected)
             return
         if abs(x - (self.RECT[0] + 16)) <= 4 and abs(y - (self.RECT[1] + 15)) <= 4:
             self.open["options"] = (self._box(self.options_drawn, 20, 110), None, "options")
@@ -504,6 +506,27 @@ class FxTest(SoundsFixture):
             fxmenu.insert_track(loader)
         self.assertEqual(self.mixer.options_clicked, ["Insert one"])
         self.assertEqual(self.mixer.open, {})
+
+    def test_a_full_mixer_grows_for_new_channels(self):
+        rack = self.rack
+        rack.track_count = len(rack.names) + 1          # one insert per channel, all used
+        for i in range(len(rack.names)):
+            rack.inserts[i] = i + 1
+        rack.names.append("Glass FX")
+        out = self.engine.route_channels(["Glass FX"])
+        new = out["routed"][0]["insert"]
+        self.assertEqual(self.mixer.options_clicked, ["Insert one"])
+        self.assertEqual(rack.inserts[len(rack.names) - 1], new)
+        self.assertEqual(rack.insert_names.get(new), "Glass FX")
+        # the others still have their own insert each
+        used = [rack.inserts[i] for i in range(len(rack.names))]
+        self.assertEqual(len(set(used)), len(used))
+        # a reverb bus grows one more, and the last channel's send follows its insert
+        sent = self.engine.send("Hall", channels=["Glass FX"], level=0.3)
+        self.assertEqual(rack.insert_names[sent["bus"]], "Hall")
+        self.assertEqual(rack.sends[(rack.inserts[len(rack.names) - 1], sent["bus"])], 0.3)
+        used = [rack.inserts[i] for i in range(len(rack.names))]
+        self.assertNotIn(sent["bus"], used)
 
     def test_drum_bus_routes_the_kit_and_learns_its_level(self):
         self.rack.fx.clear()

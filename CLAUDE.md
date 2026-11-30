@@ -89,12 +89,22 @@ When the user wants a song, an arrangement, a structure ("verse chorus verse",
 - "Make a (Meek Mill / street rap / ...) instrumental", "a beat for a rapper"
   -> hand-write it as a script in `examples/`, then `build`, `write`, `arrange`
   and `mix`. The models the user liked: `walkout.py` (cinematic orchestral trap),
-  `block_hymn.py` (soul-chop street beat) and `corner_psalm.py` (gospel album
-  intro, long verses, no hook). What makes room for a rapper: verses are drums,
+  `block_hymn.py` (soul-chop street beat), `corner_psalm.py` (gospel album
+  intro, long verses, no hook) and `ground.py` (classical meets experimental
+  trap: an 808 ground bass under a passacaglia, heavy on FX) and `stretto.py`
+  (its sequel: a fugue, the 808 as the bass entry) and `rubato.py` (track three: a
+  nocturne, rubato written into the right hand only, the earlier tracks' themes
+  returning in its middle). Counterpoint gets checked
+  before writing (`clashes` in stretto.py: every on-beat note against the chord),
+  and nothing may start past a section's end, or FL makes the pattern longer. What makes room for a rapper: verses are drums,
   808 and one keys part; hooks bring in the rest; the drums and 808 drop out for
   the last two beats of each 8-bar phrase; no busy lead on top. Measure a
   sample's pitch before writing an 808 or one-shot line, and pick drum kits the
-  last pieces didn't use when the user asks for something different.
+  last pieces didn't use when the user asks for something different. Time an FX
+  by its envelope (where a reverse peaks, when a tape stop dies): FL's own packs
+  are Vorbis inside a WAV, so decode from the `OggS` bytes with soundfile.
+  Name FX channels with "FX" so the mix treats them as effects (Hall and Echo
+  sends). A full mixer grows when channels are routed.
 
 Tell the user beforehand that FL comes to the front and the mouse moves for a
 few seconds. Afterwards reply with the structure, the bars each section covers
@@ -133,6 +143,18 @@ Pattern Seeker can add channels and load sounds, so the user needs no template.
   `channel_params` for the parameter and preset names, then `set_channel`.
   Parameters run from 0 to 1. Loading a preset by name works on FLEX; on
   plugins where it fails, step with `preset=1`.
+
+Every sample channel `add_channel` makes cuts itself (the user's rule: right-click >
+Cut itself on every track unless an overlap is the point), so a new note stops the
+last one's tail. It is written into the sampler preset FL loads (event 132), so
+it costs no clicks. Closed and open hats share one group (the closed hat chokes
+the open one). Instruments (FLEX, plugins) get nothing written: FL ticks Cut
+itself on a new plugin channel by itself (seen on FLEX), and chords still play. `cut=false` when tails should ring over each other (a crash
+wash, layered risers), a number to make channels choke each other.
+Channels that already exist (a project built before, or the user's own) get it
+with `cut_itself`: it right-clicks each channel's button > Cut itself, found by
+the rack's hint bar and read from the menu (`seeker/rack.py`), and never unticks
+one. Default every sample channel; name instruments to include them.
 
 Every channel gets its own mixer insert, named and coloured after it, instead
 of summing into the master: `add_channel` and `build_rack` route what they add.

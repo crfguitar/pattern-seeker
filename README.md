@@ -109,12 +109,13 @@ freezes while FL writes the pattern.
 | `arrange`        | Place existing patterns in the playlist as clips, one after another on a `track`: `[{"pattern": 1, "bars": 8}, {"pattern": 2}]`. Without `start_bar` it continues where the song ends, so a song can be built section by section                                                                                                                                                                                                                                             |
 | `build_rack`     | Build a genre's instruments: adds a named, coloured channel with a fitting stock sound for each part the rack lacks (`parts` limits it to `drums`, `bass`, `chords`, `pad` ...). Parts already there are kept                                                                                                                                                                                                                                                            |
 | `list_sounds`    | Search what can be loaded: instruments (every plugin FL has scanned, VSTs included, your saved presets, the channel and plugin presets FL ships, and every preset of every installed FLEX pack) and samples (FL's packs plus your `sampleFolders`)                                                                                                                                                                                                                               |
-| `add_channel`    | Add a new channel with an instrument or a sample in it; optional `name`, `color`, `volume`, `pan`. Name it Kick / Snare / Hat / 808 / Piano / Pad and `new_beat` writes to it                                                                                                                                                                                                                                                                                            |
+| `add_channel`    | Add a new channel with an instrument or a sample in it; optional `name`, `color`, `volume`, `pan`. Name it Kick / Snare / Hat / 808 / Piano / Pad and `new_beat` writes to it. A sample channel cuts itself (FL's Cut itself, written into the channel preset) so tails don't stack; closed and open hats choke each other; `cut` changes it                                                                                                                                                                                                                                                                                            |
 | `channel_params` | A channel's color, volume, pan, and its plugin's parameters (searchable) and preset names                                                                                                                                                                                                                                                                                                                                                                                          |
 | `set_channel`    | Rename, recolour, set volume and pan, load a plugin preset by name or by stepping, and set plugin parameters (`{"Decay": 0.3}`)                                                                                                                                                                                                                                                                                                                                                  |
 | `write_song`     | A hand-written piece in one call: a new pattern per section with every part's notes, laid out in the playlist (`arrange=false` writes the patterns only, for repeats and gaps between movements) |
 | `new_ballad`     | A whole jazz ballad written note by note (intro, A A B A + tag, 40 bars) for the jazz trio; `seed` rebuilds the same one |
-| `route_channels` | Give every channel its own named, coloured mixer insert instead of the master |
+| `route_channels` | Give every channel its own named, coloured mixer insert instead of the master (the mixer grows when it runs out) |
+| `cut_itself` | Tick FL's Cut itself on channels already in the rack (every sample channel by default), clicked in the channel rack and read back from its menu |
 | `eq`             | One channel's EQ on CFilteR-01 in its insert (or the master, or any insert by number), in Hz / dB / Q, read back from the plugin |
 | `mix_eq`         | The genre's starting EQ on every part's insert |
 | `effects`        | The effects `add_effect` can load (FL's Plugin database) |
@@ -228,17 +229,26 @@ playlist.
 
 Songs in other styles follow the same pattern (plan, then `write`):
 `midwest_emo.py` (indie rock / midwest emo, F major, 148 BPM) and
-`indietronica.py` (D major, 116 BPM) on FL's own instruments, and nine
+`indietronica.py` (D major, 116 BPM) on FL's own instruments, and thirteen
 instrumentals with room for a rapper: `crate_weather.py` (underground boom
 bap), `first_light.py` (a soul flip), `inner_light.py` and `trap_gods.py`
 (trap), `lucid_arcade.py` (bright, bouncy half-time), `requiem_block.py`
 (chamber-orchestra hip hop), `walkout.py` (cinematic orchestral trap: piano,
 brass stabs, strings, choir), `block_hymn.py` (a soul-chop street beat:
-Rhodes, organ, muted guitar, trumpet stabs) and `corner_psalm.py` (a gospel
-album-intro: grand piano, choir, strings, long verses and no hook). In those
-last three the verses keep the midrange open (drums, bass and one keys part),
+Rhodes, organ, muted guitar, trumpet stabs), `corner_psalm.py` (a gospel
+album-intro: grand piano, choir, strings, long verses and no hook),
+`benediction.py` (a church service told backwards, with a 12/8 section and a
+written ritardando) and `ground.py` (a Baroque passacaglia over an 808 ground
+bass, F minor at 160: harpsichord, solo violin, strings, horns, thirteen FX
+channels, and an interlude where the ground runs backwards) and `stretto.py`,
+the track after it (a fugue in D minor: the 808 is the fourth entry, at half
+speed, the hooks are stretti, and it breaks off mid-entry like Bach's Art of
+Fugue; street FX from FLEX's GM library) and `rubato.py`, the third track
+(a Chopin nocturne in G minor at 70: the melody robs time from a strict left
+hand, and the middle section brings back Ground's bass and Stretto's theme).
+In the last seven the verses keep the midrange open (drums, bass and one keys part),
 the drums and bass drop out for the last two beats of each 8-bar phrase, and
-the hooks bring in the rest. All nine look for their drum kits and sample packs under `~/Music/Samples`,
+the hooks bring in the rest. All thirteen look for their drum kits and sample packs under `~/Music/Samples`,
 or wherever the `PATTERN_SEEKER_SAMPLES` environment variable points. Swap the
 file names in their sound tables for your own kits.
 
