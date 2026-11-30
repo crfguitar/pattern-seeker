@@ -47,6 +47,7 @@ import statistics
 import sys
 
 TEMPO = 70
+MIX = "boom bap"                      # the mix plan (engine.mix) this piece follows
 BEAT = 60.0 / TEMPO
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 DOOM = os.path.join(SAMPLES, r"MF DOOM KIT\The Lunch77 MF DOOM Drumkit")

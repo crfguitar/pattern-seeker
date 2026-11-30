@@ -45,6 +45,7 @@ import statistics
 import sys
 
 TEMPO = 80
+MIX = "boom bap"                      # the mix plan (engine.mix) this piece follows
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 PACK = os.path.join(SAMPLES, r"Hit-Boy\Hit-Boy (Shows the Screen)")
 
@@ -63,6 +64,12 @@ BAND = {
 SAMPEL = "Sampel"
 # A soft organ bed from Verse 1 on (the user: "background organ when verse 1 kicks in").
 KEYS = {"Organ": ("FLEX/Chill-Lo-Fi/Vintage Soap Organ", "#6F6FA8", 0.30, 0.12)}
+
+
+def channels():
+    """Every channel the piece needs (the window's Pieces tab builds these)."""
+    return ([(n, PACK + s, c, v, p) for n, (s, c, v, p) in BAND.items()] +
+            [(n, s, c, v, p) for n, (s, c, v, p) in KEYS.items()])
 
 # Organ voicings around the vocal-free middle (F3-F#4), moving by step:
 # F family keeps F A C (the record's own maj7 rubs against it as a maj7 should),

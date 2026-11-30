@@ -28,6 +28,7 @@ import statistics
 import sys
 
 TEMPO = 154
+MIX = "trap"                      # the mix plan (engine.mix) this piece follows
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 KIT = os.path.join(SAMPLES, r"LIFE OF PIERRE Drum Kit\LIFE OF PIERRE Drum Kit (Producergrind)")
 

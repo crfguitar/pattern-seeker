@@ -30,6 +30,7 @@ import statistics
 import sys
 
 TEMPO = 76
+MIX = "boom bap"                      # the mix plan (engine.mix) this piece follows
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 PLUTO = os.path.join(SAMPLES, r"Cymatics-DrumOneShots(PLUTO)\Cymatics - Drum One Shots (PLUTO)")
 SOLARIS = os.path.join(SAMPLES, r"Cymatics-808&BassCollection(Solaris)"

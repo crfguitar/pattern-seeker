@@ -47,6 +47,7 @@ import statistics
 import sys
 
 TEMPO = 138
+MIX = "trap"                      # the mix plan (engine.mix) this piece follows
 BEAT = 60.0 / TEMPO
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 KIT = os.path.join(SAMPLES, r"Inner Light Drumkit\Inner Light Drumkit")

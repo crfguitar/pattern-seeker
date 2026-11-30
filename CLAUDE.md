@@ -94,7 +94,13 @@ When the user wants a song, an arrangement, a structure ("verse chorus verse",
   trap: an 808 ground bass under a passacaglia, heavy on FX) and `stretto.py`
   (its sequel: a fugue, the 808 as the bass entry) and `rubato.py` (track three: a
   nocturne, rubato written into the right hand only, the earlier tracks' themes
-  returning in its middle). Counterpoint gets checked
+  returning in its middle) and `toccata.py` (track four: an organ toccata, the
+  piano's perpetual motion accented 3+3+2 like the 808's bounce, a silent bar
+  and an 808 pedal solo as its cadenza) and `siciliana.py` (track five, the
+  contrast after four dark tracks: major key, 12/8 lilt, guitar and flute instead
+  of keys, a soft live kit, nothing heavy). On an album, plan each track against
+  the last one so the ear doesn't tire: change key colour, feel, tempo, lead
+  timbre and density. Counterpoint gets checked
   before writing (`clashes` in stretto.py: every on-beat note against the chord),
   and nothing may start past a section's end, or FL makes the pattern longer. What makes room for a rapper: verses are drums,
   808 and one keys part; hooks bring in the rest; the drums and 808 drop out for
@@ -233,6 +239,10 @@ MIDI settings, or that the Pattern Seeker window is open and holding the ports.
   `seeker/` need it restarted (scripts in `examples/` pick them up at once).
 - After changing `fl_script/`, bump `SCRIPT_VERSION`, then reload it in FL: View >
   Script output > Pattern Seeker In tab > Reload script.
+- The window's Pieces tab is `seeker/pieces.py`: a script in `examples/` with
+  `BAND`, `TEMPO` and `compose()` (sections with name, colour, bars, parts) is a
+  piece; `MIX = "trap"` names its mix plan; `channels()` when its sounds aren't
+  all in `BAND`. Give a new hand-written piece those, and it shows up there.
 - Genre kits and channel styles live in `seeker/kits.py`; which channel plays which
   part is `mapping.fit_rack`; loading sounds into FL is `seeker/sounds.py`.
 - Placing clips in the playlist is `seeker/playlist.py`: mouse clicks steered and

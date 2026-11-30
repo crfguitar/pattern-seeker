@@ -37,6 +37,7 @@ import statistics
 import sys
 
 TEMPO = 72
+MIX = "soul"                      # the mix plan (engine.mix) this piece follows
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 SHOE = os.path.join(SAMPLES, "Shoebill Kit", "OneWatt’s Shoebill Stork Drum Pack")
 LOP = os.path.join(SAMPLES, "LIFE OF PIERRE Drum Kit", "LIFE OF PIERRE Drum Kit (Producergrind)")
