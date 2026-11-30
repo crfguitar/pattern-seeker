@@ -36,7 +36,8 @@ There are two ways to drive it:
 
 - **The Pattern Seeker window** (`pattern_seeker.pyw`): an always-on-top window
   with NEW BEAT, a global hotkey (Ctrl+Alt+B), genre/key/tempo pickers, and
-  tabs for whole songs and for the rack (build a kit, mixer routing, EQ).
+  tabs for whole songs, the hand-written pieces (one click builds, writes,
+  lays out and mixes any of them), the mixer and the rack.
 - **The Pattern Seeker MCP server** (`mcp_server.py`): the same engine exposed
   over the [Model Context Protocol](https://modelcontextprotocol.io), so Claude
   (or any MCP client) can make beats from a plain request: *"give me a lo-fi beat
@@ -229,7 +230,7 @@ playlist.
 
 Songs in other styles follow the same pattern (plan, then `write`):
 `midwest_emo.py` (indie rock / midwest emo, F major, 148 BPM) and
-`indietronica.py` (D major, 116 BPM) on FL's own instruments, and thirteen
+`indietronica.py` (D major, 116 BPM) on FL's own instruments, and fifteen
 instrumentals with room for a rapper: `crate_weather.py` (underground boom
 bap), `first_light.py` (a soul flip), `inner_light.py` and `trap_gods.py`
 (trap), `lucid_arcade.py` (bright, bouncy half-time), `requiem_block.py`
@@ -245,10 +246,16 @@ the track after it (a fugue in D minor: the 808 is the fourth entry, at half
 speed, the hooks are stretti, and it breaks off mid-entry like Bach's Art of
 Fugue; street FX from FLEX's GM library) and `rubato.py`, the third track
 (a Chopin nocturne in G minor at 70: the melody robs time from a strict left
-hand, and the middle section brings back Ground's bass and Stretto's theme).
-In the last seven the verses keep the midrange open (drums, bass and one keys part),
+hand, and the middle section brings back Ground's bass and Stretto's theme)
+and `toccata.py`, the fourth (an organ toccata in C minor at 150: the piano's
+perpetual-motion sixteenths are accented 3+3+2, the tresillo an 808 bounces
+in, and the cadenza is a bar of silence and then an 808 pedal solo) and
+`siciliana.py`, the fifth (the album's breath: E-flat major in a lilting 12/8
+at 72, nylon guitar, alto flute, upright bass and harp over a soft live kit,
+and a bridge that brings back Toccata's hook resolved to the major).
+In the last nine the verses keep the midrange open (drums, bass and one keys part),
 the drums and bass drop out for the last two beats of each 8-bar phrase, and
-the hooks bring in the rest. All thirteen look for their drum kits and sample packs under `~/Music/Samples`,
+the hooks bring in the rest. All fifteen look for their drum kits and sample packs under `~/Music/Samples`,
 or wherever the `PATTERN_SEEKER_SAMPLES` environment variable points. Swap the
 file names in their sound tables for your own kits.
 
@@ -433,15 +440,28 @@ first. The tabs say where it goes:
   and lays them out on a playlist track. **Jazz ballad** writes the 40-bar
   ballad (type a seed to get the same one again). **Add pattern to song**
   places the pattern selected in FL at the song's end.
+- **Pieces**: the hand-written pieces in `examples/` (Ground, Toccata,
+  Siciliana and the rest), found by reading the scripts. **MAKE IT** builds the
+  piece's rack, writes every section as a pattern, lays them out on a playlist
+  track (a section that stops early on purpose keeps its slot) and mixes it with
+  the plan the piece names (`MIX` in its script), or the genre picked above.
+  Each step also has its own button. Start from an empty project.
+- **Mix**: **MIX** sets up the whole mixer for the genre picked above:
+  CFilteR-01, EQ, insert effects, Hall/Room/Echo buses, sidechains, the drum
+  bus and the master. **Dry run** shows the plan without touching FL. For one
+  channel (or the master): find an effect in FL's Plugin database and load it,
+  duck it under another channel, send it to a bus, or set one EQ band in Hz, dB
+  and Q. **Drum bus** builds the drum bus alone, with a **Lift** in dB.
 - **Rack**: every channel with its part and mixer insert. **Build kit** adds
   the genre's sounds, **Route to mixer** gives each channel its own insert,
+  **Cut itself** ticks it on the selected channel (or every sample channel),
   **EQ the mix** sets the genre's starting EQ on CFilteR-01. Search for a sound
   to add it as a channel, or rename a channel so a genre picks it up.
 
 **◀ Back** undoes the last beat, or takes a song's clips out of the playlist.
 The window uses the same MIDI setup (steps 2-4). Writing single notes
-(`write_part`), per-band EQ, plugin parameters, effects, buses, sidechains and
-the whole `mix` stay with the MCP tools.
+(`write_part`), plugin parameters (`set_fx`) and replacing or removing effects
+stay with the MCP tools.
 
 ## Tests
 
@@ -449,7 +469,7 @@ the whole `mix` stay with the MCP tools.
 python -m unittest discover tests
 ```
 
-123 tests. They cover the music rules (every 808 note in key, chords voiced close,
+140 tests. They cover the music rules (every 808 note in key, chords voiced close,
 progressions that keep changing). They also load the **real FL controller
 script** against a simulated channel rack and drive it through the real SysEx
 encoder, for both the app's requests and the MCP engine (new beat, then Back
@@ -464,7 +484,9 @@ hovers, opens FL's plugin menu as pixels at 100%, 125% and 150% scaling, and
 has slot menus, a Confirm box and Fruity Limiter's window; a whole `mix` runs
 on it from an empty mixer, and again to check it adds nothing. A toy meter model
 checks that the drum bus learns its glue and level. The desktop window's text for beats, songs, ballads and the rack
-is checked on real engine results. One test starts the MCP server over stdio,
+is checked on real engine results, and the Pieces tab's steps against a test
+piece (finding pieces, joining pack paths, building only what's missing, and a
+section that stops early keeping its slot in the playlist). One test starts the MCP server over stdio,
 does the protocol handshake and calls a tool.
 
 ## Platform

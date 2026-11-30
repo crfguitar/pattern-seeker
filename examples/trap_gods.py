@@ -33,6 +33,7 @@ import statistics
 import sys
 
 TEMPO = 140
+MIX = "trap"                      # the mix plan (engine.mix) this piece follows
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 PACK = os.path.join(SAMPLES, "Cymatics Trap Gods")
 

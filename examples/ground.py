@@ -46,6 +46,7 @@ import statistics
 import sys
 
 TEMPO = 160
+MIX = "trap"                      # the mix plan (engine.mix) this piece follows
 BEAT = 60.0 / TEMPO
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 PLUTO = os.path.join(SAMPLES, r"Cymatics-DrumOneShots(PLUTO)\Cymatics - Drum One Shots (PLUTO)")

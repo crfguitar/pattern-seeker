@@ -34,6 +34,7 @@ import statistics
 import sys
 
 TEMPO = 76
+MIX = "boom bap"                      # the mix plan (engine.mix) this piece follows
 SAMPLES = os.environ.get("PATTERN_SEEKER_SAMPLES", os.path.join(os.path.expanduser("~"), "Music", "Samples"))
 HB = os.path.join(SAMPLES, "Hit-Boy", "Hit-Boy (Shows the Screen)")
 GODS = os.path.join(SAMPLES, "Cymatics Trap Gods")
